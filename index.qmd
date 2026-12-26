@@ -1,0 +1,1899 @@
+---
+title: "Visualising Spatial Data in R"
+subtitle: "![Australian National University](_extensions/anuopensci/anu-light/logo/ANU_Secondary_Horizontal_GoldBlack.png)"
+author:
+  - name: Emi Tanaka
+    affiliations: Australian National University
+date: 2026-12-25
+date-format: "Do MMMM YYYY [@ SARA, Online]"
+format:
+  anu-light-revealjs:
+    width: 1920
+    height: 1080
+    slide-number: true
+    menu: true
+    code-line-numbers: false
+    code-overflow: wrap
+    code-copy: false
+    fig-align: center
+    transition: none
+    footer: "Slides: [emitanaka.org/slides/SARA2026](https://emitanaka.org/slides/SARA2026){target=\"_blank\" rel=\"noopener noreferrer\"}"
+    css: [title-page.css, styles.css]
+    include-after-body: after-body.html
+    resources: [images/, js/, fonts/, SARA2026-code.R]
+title-slide-attributes:
+  data-background-color: "#f8f6ef"
+  data-background-image: images/title-choropleth.svg
+  data-background-size: cover
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+# Files that are not in data/ yet are downloaded from the slides' folder.
+slides_url <- "https://emitanaka.org/slides/SARA2026/"
+get_file <- function(file, url = paste0(slides_url, file)) {
+  dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+  if (!file.exists(file)) download.file(url, file, mode = "wb")
+}
+for (file in c(
+  "data/asia-land.gpkg",
+  "data/census-2011-districts.csv",
+  "data/india-districts.gpkg",
+  "data/india-outline.gpkg",
+  "data/india-quakes.csv",
+  "data/india-rivers.gpkg",
+  "data/india-states.gpkg",
+  "data/karnataka-subdistricts.gpkg",
+  "data/lok-sabha-2019.gpkg",
+  "data/lok-sabha-2024.gpkg",
+  "data/new-delhi-roads.gpkg",
+  "data/women-internet.csv",
+  "data/README.md"
+)) get_file(file)
+
+
+# ---- Setup: packages, colours, theme and shared data -------------------------------------
+
+suppressPackageStartupMessages({
+  library(sf)
+  library(ggplot2)
+  library(dplyr)
+  library(hexmap)
+  library(ggincerta)
+})
+
+options(width = 72, pillar.width = 72, pillar.min_title_chars = 6)
+
+ink <- "#203c34"
+cream <- "#f8f6ef"
+
+# ---- Theme --------------------------------------------------------------------
+theme_set(
+  theme_void(base_size = 17, base_family = "sans") +
+    theme(
+      text = element_text(colour = ink),
+      legend.title = element_text(face = "bold", size = rel(0.85), margin = margin(b = 8)),
+      legend.title.position = "top",
+      legend.text = element_text(size = rel(0.8)),
+      legend.key.height = unit(26, "pt"),
+      plot.title = element_text(face = "bold", size = rel(1), margin = margin(b = 8)),
+      plot.title.position = "plot",
+      strip.text = element_text(face = "bold", size = rel(0.95), margin = margin(4, 0, 8, 0)),
+      plot.margin = margin(4, 4, 4, 4)
+    )
+)
+base_fill <- "#e6e1d3"   # India's outline, under maps with gaps
+
+# ---- Legends for ggincerta at slide size --------------------------------------------
+# The value-suppressing and bivariate legends are sized by the legend keys.
+big_key <- theme(legend.key.width = unit(7, "cm"), legend.key.height = unit(7, "cm"))
+# ggincerta 0.2.2 puts these legends' titles right against their numbers. For these
+# slides only, wrap the two functions that place them, to leave a gap.
+local({
+  space <- function(x) unit(x, "mm")
+  place <- environment(GuideBivariate$compute_bivariate_layout)$f
+  GuideBivariate$compute_bivariate_layout <- function(self, params, elements) {
+    l <- place(self, params, elements)
+    l$label_gap <- l$label_gap + space(1.5)       # from the colours to the numbers
+    l$title_gap <- l$title_gap + space(3)         # from the numbers to the title
+    for (side in c("left_anno_w", "bottom_anno_h", "decor_w", "decor_h")) l[[side]] <- l[[side]] + space(4.5)
+    l
+  }
+  draw <- environment(GuideVSUP$draw_vsup_decor)$f
+  GuideVSUP$draw_vsup_decor <- function(self, ..., title_uncertainty = "Uncertainty") {
+    wedge <- draw(self, ..., title_uncertainty = title_uncertainty)
+    for (i in names(wedge$children)) {
+      if (identical(wedge$children[[i]]$label, title_uncertainty)) {
+        wedge$children[[i]]$x <- wedge$children[[i]]$x + space(8)
+      }
+    }
+    wedge
+  }
+})
+
+# ---- Data -----------------------------------------------------------------------
+# Albers equal-area projection for India (the slides define it again on screen).
+india_albers <- "+proj=aea +lat_0=20 +lon_0=80 +lat_1=12 +lat_2=28"
+
+# India's official outline (Survey of India) and the land around it (no borders).
+india <- read_sf("data/india-outline.gpkg")
+land <- read_sf("data/asia-land.gpkg")
+
+# One deck colour for each Australian state and territory (not the party colours).
+state_colours <- c(
+  NSW = "#203c34", VIC = "#8fb3a0", QLD = "#be830e", WA = "#4f7f6b",
+  SA = "#f1c56d", TAS = "#806423", ACT = "#c9604a", NT = "#d8cba8"
+)
+
+# ---- The 2025 Australian federal election: the opening example and the hex maps --
+# One row per electoral division (shipped with hexmap), with the winning party
+# grouped as Labor, the Coalition (Liberal, LNP and National) and others.
+party_colours <- c(Labor = "#e34948", Coalition = "#2a78d6", Other = "#eda100")
+party_labels <- c(Labor = "Labor", Coalition = "Coalition",
+                  Other = "Greens, independents\nand others")
+election <- aus_election_2025 |>
+  st_transform(9473) |>  # Australian Albers (GDA2020): equal area
+  mutate(party = case_when(
+    party == "ALP" ~ "Labor",
+    party %in% c("LP", "LNP", "NP") ~ "Coalition",
+    .default = "Other"
+  ))
+party_map <- function(x, legend = "bottom") {
+  ggplot(x) +
+    geom_sf(aes(fill = party), colour = "white", linewidth = 0.15) +
+    scale_fill_manual(values = party_colours, labels = party_labels,
+                      breaks = names(party_colours), name = NULL) +
+    coord_sf(datum = NA) +
+    theme(legend.position = legend, legend.text = element_text(size = rel(0.9)))
+}
+
+
+# Plots inlined as SVG, and the helpers for plots that build with the code.
+source("code/slide-helpers.R")
+source("code/08-hexmap-steps.R")
+```
+
+## 2025 Australian federal election {#hook}
+
+:::::: hook-layout
+```{r}
+#| fig-width: 10
+#| fig-height: 9.2
+#| fig-alt: "Map of Australia's 150 electoral divisions coloured by the party that won each in 2025, with the legend above it. Most of the land is blue for the Coalition; red Labor divisions are small and clustered in the cities."
+party_map(election, legend = "top") +
+  theme(legend.text = element_text(size = rel(1.25)),     # a big legend, above the map
+        legend.key.width = unit(30, "pt"), legend.key.height = unit(30, "pt"),
+        legend.key.spacing.x = unit(14, "pt"),
+        legend.margin = margin(b = 14), plot.margin = margin(24, 4, 4, 4))
+```
+
+:::: hook-side
+[Who won this election?]{.eyebrow}
+
+Each of the [150 electoral divisions]{.mark} is coloured by the party that won it.
+
+::: {.fragment .result-card}
+[94]{.big-number .labor} [seats for **Labor**, which formed government]{.result-text}
+
+[43]{.big-number .coalition} [seats for the **Coalition**]{.result-text}
+:::
+::::
+::::::
+
+## Today {#outline data-background-image="images/today-map.svg" data-background-size="cover"}
+
+```{=html}
+<svg class="route-map" viewbox="0 0 1656 730" role="img" aria-label="The talk as a route map with four stops: 1, Spatial data in R; 2, Maps with ggplot2; 3, Hex maps; 4, Uncertainty on maps">
+<path class="route-casing" d="M60 340 C129 382 110 486 290 480 C470 474 438 320 660 320 C882 320 817 480 1030 480 C1243 480 1199 395 1370 320 C1541 245 1531 257 1600 230"></path>
+<path class="route" d="M60 340 C129 382 110 486 290 480 C470 474 438 320 660 320 C882 320 817 480 1030 480 C1243 480 1199 395 1370 320 C1541 245 1531 257 1600 230"></path>
+<circle class="start" cx="60" cy="340" r="14"></circle>
+<g class="compass" transform="translate(110 150)"><circle r="44"></circle><path d="M0 -38 L13 4 L0 -6 L-13 4 Z"></path><path class="compass-s" d="M0 38 L13 4 L0 14 L-13 4 Z"></path><text x="0" y="-56">N</text></g><g class="scale"><rect x="1290" y="690" width="70" height="12" class="dark"></rect><rect x="1360" y="690" width="70" height="12" class="light"></rect><rect x="1430" y="690" width="70" height="12" class="dark"></rect><rect x="1500" y="690" width="70" height="12" class="light"></rect><text x="1290" y="678">0</text><text x="1360" y="678">15</text><text x="1430" y="678">30</text><text x="1500" y="678">45</text><text x="1570" y="678">60 min</text></g><g transform="translate(290 480)"><path class="pin" d="M0 0 C-14 -30 -46 -50 -46 -86 A46 46 0 1 1 46 -86 C46 -50 14 -30 0 0 Z"></path><text class="pin-num" x="0" y="-86">1</text></g><g transform="translate(660 320)"><path class="pin" d="M0 0 C-14 -30 -46 -50 -46 -86 A46 46 0 1 1 46 -86 C46 -50 14 -30 0 0 Z"></path><text class="pin-num" x="0" y="-86">2</text></g><g transform="translate(1030 480)"><path class="pin" d="M0 0 C-14 -30 -46 -50 -46 -86 A46 46 0 1 1 46 -86 C46 -50 14 -30 0 0 Z"></path><text class="pin-num" x="0" y="-86">3</text></g><g transform="translate(1370 320)"><path class="pin" d="M0 0 C-14 -30 -46 -50 -46 -86 A46 46 0 1 1 46 -86 C46 -50 14 -30 0 0 Z"></path><text class="pin-num" x="0" y="-86">4</text></g><text class="stop-eyebrow" x="290" y="552">PART 1</text><text class="stop-title" x="290" y="608">Spatial data in R</text><text class="stop-eyebrow" x="660" y="115">PART 2</text><text class="stop-title" x="660" y="170">Maps with ggplot2</text><text class="stop-eyebrow" x="1030" y="552">PART 3</text><text class="stop-title" x="1030" y="608">Hex maps</text><text class="stop-eyebrow" x="1370" y="115">PART 4</text><text class="stop-title" x="1370" y="170">Uncertainty on maps</text>
+</svg>
+```
+
+[All code in these slides runs as shown, on open data, mostly from India: the slides are a Quarto revealjs document. [Download the R code for the maps and plots](SARA2026-code.R){download="SARA2026-code.R"}.]{.slide-note}
+
+## Part 1 {#part-1 .statement-slide .part-slide}
+
+:::: part-layout
+::: part-message
+Spatial data in R
+
+[Turn map files into data frames with **sf**]{.part-sub}
+:::
+
+![](images/part-1.svg){.part-image fig-alt="Three map layers of India stacked like sheets: state polygons at the bottom, rivers as lines in the middle, and earthquakes as points on top"}
+::::
+
+## Spatial coordinates and dimension {#spaces}
+
+:::::::::::::::::::::: space-grid
+::::::::: space-group
+[Geospatial data]{.eyebrow}
+
+:::::::: space-cards
+:::: {.space-card .space-focus}
+[2D]{.space-dim}
+
+[Today’s focus]{.fragment .space-focus-tag}
+
+```{r}
+#| fig-width: 5
+#| fig-height: 5.4
+#| fig-alt: "India's outline drawn with longitude from 70 to 90 degrees east and latitude from 10 to 30 degrees north as a grid"
+local({
+  outline <- read_sf("data/india-outline.gpkg")
+  ggplot(outline) +
+    geom_sf(fill = "#cfdccf", colour = ink, linewidth = 0.3) +
+    coord_sf(crs = 4326, xlim = c(67, 98), ylim = c(6, 37.6), expand = FALSE) +
+    scale_x_continuous(breaks = seq(70, 90, 10)) +
+    scale_y_continuous(breaks = seq(10, 30, 10)) +
+    theme(panel.grid.major = element_line(colour = "#ddd6c4", linewidth = 0.4),
+          axis.text = element_text(colour = "#5b6b63", size = rel(0.8)))
+})
+```
+
+[**Longitude and latitude**: India’s outline as a polygon, with x and y as angles in degrees east and north.]{.space-caption}
+::::
+
+::::: space-card
+[3D]{.space-dim}
+
+:::: spin-3d
+```{=html}
+<canvas id="quake-3d" role="img" aria-label="Earthquakes under India and its neighbours in 3D: a box with the map of India on top and 1,787 earthquakes hanging below it at their depth, rocking slowly from side to side. Most are within 50 km of the surface, along the Himalaya; under the Hindu Kush they reach 400 km, and under Myanmar and the Andaman Islands over 250 km. Drag to turn or tilt it."></canvas>
+```
+::::
+
+[**Depth or altitude**: earthquakes under India as points, with z as depth in kilometres.]{.space-caption}
+:::::
+::::::::
+:::::::::
+
+:::::::::::::: space-group
+[Non-geographic spatial data]{.eyebrow}
+
+::::::::::::: space-cards
+:::: space-card
+[2D]{.space-dim}
+
+```{r}
+#| fig-width: 5
+#| fig-height: 4.2
+#| fig-alt: "The left side of the brain's cortex as polygons, coloured by lobe: frontal, parietal, temporal, occipital and insula, on axes from 800 to 1300 and 0 to 400"
+local({
+  brain <- as.data.frame(ggseg::dk()) |>            # an sf data frame
+    filter(hemi == "left", view == "lateral")
+  lobes <- brain |>
+    filter(!is.na(lobe)) |>
+    group_by(lobe) |>
+    summarise() |>
+    st_point_on_surface() |>
+    suppressWarnings()
+  ggplot(brain) +
+    geom_sf(aes(fill = lobe), colour = "white", linewidth = 0.4) +
+    geom_sf_text(data = lobes, aes(label = lobe), size = 13 / .pt, colour = ink) +
+    scale_fill_manual(values = c(frontal = "#e3a92b", parietal = "#8fb3a0", temporal = "#b9cbbf",
+                                 occipital = "#6f9583", insula = "#f1c56d"),
+                      na.value = "#e6e1d3", guide = "none") +
+    scale_x_continuous(breaks = seq(800, 1300, 100)) +
+    theme(panel.grid.major = element_line(colour = "#ddd6c4", linewidth = 0.4),
+          axis.text = element_text(colour = "#5b6b63", size = rel(0.8)))
+})
+```
+
+[**The brain**: regions of the cortex as polygons, with x and y in image pixels.]{.space-caption}
+::::
+
+:::::::::: space-card
+[3D]{.space-dim}
+
+:::: {.spin-3d .overhang}
+```{=html}
+<canvas id="brain-3d" role="img" aria-label="The brain&#x27;s cortex in 3D, both hemispheres, coloured by lobe as in the flat brain beside it: frontal in gold, parietal and occipital in greens, temporal in pale green, turning slowly. Drag to turn or tilt it."></canvas>
+```
+::::
+
+```{=html}
+<script src="js/spin-3d.js"></script>
+```
+
+```{=html}
+<script src="js/india-quakes-3d-data.js"></script>
+```
+
+```{=html}
+<script src="js/quake-3d.js"></script>
+```
+
+```{=html}
+<script src="js/brain-3d-data.js"></script>
+```
+
+```{=html}
+<script src="js/brain-3d.js"></script>
+```
+
+[**The brain in 3D**: the same regions on a surface of 40,960 triangles, with x, y and z in millimetres.]{.space-caption}
+::::::::::
+:::::::::::::
+::::::::::::::
+::::::::::::::::::::::
+
+::: file-source
+**Sources:** India’s outline from the Survey of India, via [DataMeet](https://github.com/datameet/maps){target="_blank" rel="noopener noreferrer"}; [USGS earthquake catalogue](https://earthquake.usgs.gov/earthquakes/search/){target="_blank" rel="noopener noreferrer"}; the Desikan–Killiany atlas of the cortex, from the [ggseg](https://ggsegverse.github.io/ggseg/){target="_blank" rel="noopener noreferrer"} R package (Mowinckel and Vidal-Piñeiro, 2020); the fsaverage5 surface of the cortex, from the [ggseg.meshes](https://ggsegverse.github.io/ggseg.meshes/){target="_blank" rel="noopener noreferrer"} R package.
+:::
+
+## Geometries: point, line and polygon {#vector-types}
+
+:::::::::::: vt-grid
+::::: vt-col
+```{r}
+#| label: vector-types-data
+states <- read_sf("data/india-states.gpkg")
+rivers <- read_sf("data/india-rivers.gpkg")
+quake_points <- read.csv("data/india-quakes.csv") |>
+  st_as_sf(coords = c("longitude", "latitude"), crs = 4326)
+panel <- function(layer) {
+  ggplot() +
+    geom_sf(data = land, fill = "#eeeadf", colour = NA) +
+    geom_sf(data = india, fill = "#e3ddcc", colour = NA) +
+    layer +
+    coord_sf(crs = india_albers, xlim = c(67, 98), ylim = c(6, 37.5),
+             default_crs = 4326, datum = NA, expand = FALSE) +
+    theme(plot.margin = margin(0, 0, 0, 0))
+}
+```
+
+```{r}
+#| fig-width: 6
+#| fig-height: 6.7
+#| fig-alt: "Map of India and its neighbours with earthquakes of magnitude 5 or more as gold dots, along the Himalaya, in the north-east, the Hindu Kush and the Andaman Islands"
+panel(geom_sf(data = quake_points, colour = "#be830e", size = 0.9, alpha = 0.7))
+```
+
+::: vt-caption
+[Points]{.eyebrow} 2,325 earthquakes of magnitude 5 or more, 2000–2025, each with a date, depth and magnitude. [From a [USGS catalogue query](https://earthquake.usgs.gov/fdsnws/event/1/query?format=csv&starttime=2000-01-01&endtime=2026-01-01&minmagnitude=5&minlatitude=4&maxlatitude=40&minlongitude=64&maxlongitude=100&orderby=time-asc){target="_blank" rel="noopener noreferrer"}]{.vt-source}
+:::
+:::::
+
+::::: vt-col
+```{r}
+#| fig-width: 6
+#| fig-height: 6.7
+#| fig-alt: "Map of India with its major rivers as blue lines, including the Ganges, Brahmaputra, Indus, Godavari and Krishna"
+panel(geom_sf(data = rivers, colour = "#2f6f8f", linewidth = 0.7))
+```
+
+::: vt-caption
+[Lines]{.eyebrow} India’s major rivers, each a sequence of points joined in order, with a name. [From [Natural Earth 1:10m rivers](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-rivers-lake-centerlines/){target="_blank" rel="noopener noreferrer"}]{.vt-source}
+:::
+:::::
+
+::::: {.vt-col .vt-focus}
+[Today’s focus]{.fragment .vt-focus-tag}
+
+```{r}
+#| fig-width: 6
+#| fig-height: 6.7
+#| fig-alt: "Map of India's 36 states and union territories as polygons with dark outlines"
+panel(geom_sf(data = states, fill = "#e3ebe3", colour = ink, linewidth = 0.35))
+```
+
+::: vt-caption
+[Polygons]{.eyebrow} 36 states and union territories, each a closed ring of points, with a name. [Dissolved from the [India Geodata constituency map](https://github.com/yashveeeeeeer/india-geodata/releases/tag/electoral-boundaries-2026-11){target="_blank" rel="noopener noreferrer"}]{.vt-source}
+:::
+:::::
+::::::::::::
+
+## File formats for spatial data {#file-types data-background-image="images/map-grid.svg" data-background-size="cover"}
+
+```{=html}
+<svg class="format-map" viewbox="0 0 1656 760" role="group" aria-label="Six spatial file formats drawn as regions of one map: Shapefile (.shp), GeoPackage (.gpkg), GeoJSON (.geojson), KML (.kml), GeoParquet (.parquet) and coordinates in a table (.csv)">
+<path class="waterline w1" d="M40 380 L40 374 L39 369 L38 363 L38 357 L39 351 L40 345 L41 339 L41 332 L41 326 L42 320 L43 313 L45 307 L46 301 L47 294 L48 288 L49 281 L53 275 L56 269 L59 263 L58 257 L55 250 L53 244 L52 237 L53 232 L55 226 L57 221 L57 215 L58 208 L58 201 L61 195 L64 188 L64 182 L63 175 L61 167 L62 161 L65 155 L69 149 L72 144 L72 137 L71 130 L70 123 L70 116 L73 111 L78 106 L83 102 L87 98 L91 94 L97 90 L102 88 L109 88 L115 88 L121 88 L126 85 L129 80 L134 76 L139 72 L145 72 L151 73 L158 74 L164 73 L169 70 L175 66 L182 64 L188 64 L195 64 L202 63 L209 61 L216 60 L223 62 L231 65 L236 65 L241 63 L246 58 L252 52 L258 48 L264 47 L270 48 L276 50 L283 50 L289 50 L296 49 L302 50 L309 53 L315 55 L321 56 L328 55 L335 55 L341 58 L347 63 L353 67 L360 68 L366 67 L373 64 L379 62 L386 63 L392 65 L397 67 L403 68 L409 68 L415 69 L420 70 L427 72 L435 73 L442 72 L448 69 L454 66 L460 64 L467 63 L473 63 L479 63 L485 60 L490 56 L496 53 L501 51 L507 49 L513 48 L518 47 L524 46 L530 45 L536 44 L542 44 L548 44 L554 44 L560 43 L566 41 L572 42 L578 42 L584 41 L590 39 L596 37 L602 37 L609 39 L615 39 L621 38 L627 37 L633 38 L639 39 L645 39 L651 41 L657 44 L663 46 L669 45 L676 39 L682 35 L688 33 L694 34 L700 35 L706 36 L712 37 L718 39 L724 40 L730 40 L735 41 L740 44 L744 49 L749 52 L756 51 L763 49 L769 48 L774 51 L779 56 L784 61 L789 67 L794 73 L800 77 L808 76 L816 74 L823 76 L831 79 L840 75 L845 72 L850 69 L855 69 L860 69 L866 69 L871 69 L877 72 L883 73 L889 72 L894 65 L900 59 L906 56 L912 57 L919 57 L925 56 L931 56 L938 57 L945 57 L952 57 L959 59 L966 62 L973 63 L979 59 L985 53 L992 51 L998 51 L1005 52 L1012 52 L1019 52 L1025 52 L1031 50 L1037 47 L1043 45 L1050 45 L1056 44 L1062 42 L1067 40 L1073 38 L1079 39 L1084 39 L1090 41 L1097 41 L1104 40 L1111 40 L1117 40 L1124 42 L1130 44 L1136 46 L1143 47 L1149 47 L1155 48 L1161 49 L1167 51 L1173 52 L1179 53 L1185 51 L1191 50 L1197 50 L1203 51 L1208 54 L1214 57 L1220 58 L1226 58 L1232 57 L1238 56 L1244 56 L1250 58 L1255 60 L1261 61 L1268 61 L1274 59 L1280 58 L1286 58 L1292 59 L1298 60 L1304 59 L1310 55 L1316 51 L1322 48 L1329 49 L1336 52 L1343 55 L1350 56 L1356 55 L1362 53 L1369 52 L1376 53 L1383 54 L1389 54 L1396 52 L1402 49 L1408 47 L1414 47 L1421 49 L1427 50 L1433 49 L1438 46 L1444 42 L1449 39 L1455 38 L1460 40 L1465 43 L1470 45 L1475 47 L1479 47 L1487 45 L1495 45 L1502 47 L1509 48 L1516 48 L1523 46 L1531 44 L1538 44 L1543 47 L1548 52 L1552 57 L1557 60 L1563 62 L1569 64 L1575 66 L1580 70 L1582 76 L1584 83 L1586 89 L1588 94 L1592 98 L1595 102 L1597 107 L1599 113 L1599 119 L1600 125 L1603 131 L1607 136 L1612 142 L1614 148 L1614 155 L1611 162 L1609 169 L1610 176 L1612 182 L1615 189 L1615 196 L1615 202 L1614 209 L1615 216 L1618 222 L1621 228 L1622 234 L1622 240 L1621 246 L1621 252 L1623 258 L1625 264 L1628 270 L1629 276 L1627 283 L1625 289 L1622 295 L1621 301 L1621 307 L1622 313 L1621 320 L1620 326 L1619 332 L1618 338 L1618 344 L1619 350 L1619 356 L1618 362 L1617 368 L1616 374 L1616 380 L1617 386 L1617 393 L1618 399 L1618 405 L1618 411 L1618 417 L1617 423 L1617 429 L1618 435 L1619 441 L1619 447 L1619 453 L1620 459 L1621 465 L1623 471 L1624 477 L1624 483 L1622 489 L1620 495 L1617 501 L1615 507 L1615 513 L1615 519 L1615 525 L1614 531 L1613 537 L1613 544 L1614 551 L1615 557 L1615 564 L1614 571 L1614 577 L1614 584 L1616 591 L1618 598 L1617 605 L1614 611 L1609 617 L1605 622 L1603 628 L1602 634 L1601 639 L1599 645 L1597 650 L1594 655 L1593 661 L1591 667 L1589 673 L1586 678 L1582 681 L1578 684 L1573 687 L1568 689 L1564 692 L1560 696 L1556 700 L1552 703 L1546 704 L1539 704 L1531 702 L1524 702 L1517 704 L1509 707 L1500 709 L1490 713 L1480 720 L1476 722 L1472 723 L1467 723 L1463 722 L1458 720 L1453 718 L1447 718 L1442 719 L1437 721 L1431 722 L1426 723 L1420 722 L1414 722 L1408 722 L1402 723 L1395 725 L1389 726 L1382 726 L1376 727 L1369 728 L1363 731 L1356 733 L1349 733 L1342 729 L1335 725 L1328 721 L1321 720 L1315 720 L1308 720 L1301 719 L1294 719 L1287 719 L1280 720 L1273 721 L1266 720 L1259 719 L1252 718 L1245 719 L1239 720 L1232 721 L1225 720 L1219 718 L1212 716 L1206 715 L1200 716 L1194 716 L1187 717 L1182 718 L1176 718 L1170 719 L1164 720 L1159 721 L1154 721 L1149 721 L1144 721 L1139 720 L1134 720 L1130 719 L1120 720 L1111 721 L1103 721 L1095 720 L1087 722 L1080 725 L1074 724 L1067 720 L1061 717 L1055 716 L1049 717 L1044 718 L1039 719 L1035 720 L1030 721 L1025 723 L1021 726 L1016 728 L1012 729 L1007 728 L1002 726 L997 726 L991 727 L986 731 L980 732 L974 730 L968 726 L963 723 L958 722 L953 722 L947 723 L942 722 L937 722 L931 723 L925 725 L919 726 L914 725 L910 720 L906 713 L902 707 L896 705 L890 705 L884 704 L878 699 L871 695 L864 694 L856 695 L848 694 L839 694 L830 701 L825 703 L821 703 L816 700 L811 695 L805 691 L800 691 L794 693 L789 696 L783 698 L778 699 L772 702 L766 706 L760 709 L754 709 L748 708 L741 708 L735 712 L729 715 L722 714 L715 709 L708 703 L701 702 L695 704 L688 705 L681 706 L675 708 L668 712 L662 714 L655 711 L647 707 L641 706 L634 709 L628 711 L621 711 L614 709 L607 709 L601 711 L595 714 L589 715 L582 717 L576 720 L571 724 L565 725 L559 724 L553 721 L547 720 L541 721 L536 722 L530 722 L525 722 L520 722 L512 724 L505 724 L498 724 L491 725 L484 725 L477 724 L470 724 L463 725 L457 727 L451 729 L445 730 L438 728 L432 726 L426 724 L420 724 L415 724 L409 725 L403 724 L398 722 L392 720 L387 719 L381 719 L376 720 L370 720 L365 720 L359 719 L354 718 L348 719 L343 722 L337 727 L331 731 L325 732 L320 730 L314 727 L307 725 L301 725 L294 726 L287 727 L281 725 L274 724 L268 724 L261 726 L254 729 L247 729 L241 726 L235 723 L228 723 L221 725 L215 728 L208 728 L202 724 L197 718 L192 713 L186 710 L181 708 L175 706 L170 704 L166 701 L161 698 L156 697 L151 698 L146 700 L141 701 L133 700 L127 695 L122 690 L116 687 L109 687 L102 687 L97 684 L93 680 L91 674 L88 669 L85 665 L80 661 L76 657 L72 652 L70 646 L67 641 L63 637 L57 633 L50 630 L45 625 L44 619 L45 612 L47 605 L48 598 L47 592 L45 585 L45 579 L47 572 L49 565 L49 558 L48 551 L47 545 L47 538 L49 531 L50 525 L48 519 L44 513 L41 507 L40 501 L41 495 L43 489 L45 483 L45 477 L44 471 L44 465 L43 460 L44 454 L43 448 L42 443 L40 437 L38 431 L37 425 L37 419 L38 413 L38 406 L38 400 L37 393 L38 387 L40 380 Z"></path><path class="waterline w2" d="M40 380 L40 374 L39 369 L38 363 L38 357 L39 351 L40 345 L41 339 L41 332 L41 326 L42 320 L43 313 L45 307 L46 301 L47 294 L48 288 L49 281 L53 275 L56 269 L59 263 L58 257 L55 250 L53 244 L52 237 L53 232 L55 226 L57 221 L57 215 L58 208 L58 201 L61 195 L64 188 L64 182 L63 175 L61 167 L62 161 L65 155 L69 149 L72 144 L72 137 L71 130 L70 123 L70 116 L73 111 L78 106 L83 102 L87 98 L91 94 L97 90 L102 88 L109 88 L115 88 L121 88 L126 85 L129 80 L134 76 L139 72 L145 72 L151 73 L158 74 L164 73 L169 70 L175 66 L182 64 L188 64 L195 64 L202 63 L209 61 L216 60 L223 62 L231 65 L236 65 L241 63 L246 58 L252 52 L258 48 L264 47 L270 48 L276 50 L283 50 L289 50 L296 49 L302 50 L309 53 L315 55 L321 56 L328 55 L335 55 L341 58 L347 63 L353 67 L360 68 L366 67 L373 64 L379 62 L386 63 L392 65 L397 67 L403 68 L409 68 L415 69 L420 70 L427 72 L435 73 L442 72 L448 69 L454 66 L460 64 L467 63 L473 63 L479 63 L485 60 L490 56 L496 53 L501 51 L507 49 L513 48 L518 47 L524 46 L530 45 L536 44 L542 44 L548 44 L554 44 L560 43 L566 41 L572 42 L578 42 L584 41 L590 39 L596 37 L602 37 L609 39 L615 39 L621 38 L627 37 L633 38 L639 39 L645 39 L651 41 L657 44 L663 46 L669 45 L676 39 L682 35 L688 33 L694 34 L700 35 L706 36 L712 37 L718 39 L724 40 L730 40 L735 41 L740 44 L744 49 L749 52 L756 51 L763 49 L769 48 L774 51 L779 56 L784 61 L789 67 L794 73 L800 77 L808 76 L816 74 L823 76 L831 79 L840 75 L845 72 L850 69 L855 69 L860 69 L866 69 L871 69 L877 72 L883 73 L889 72 L894 65 L900 59 L906 56 L912 57 L919 57 L925 56 L931 56 L938 57 L945 57 L952 57 L959 59 L966 62 L973 63 L979 59 L985 53 L992 51 L998 51 L1005 52 L1012 52 L1019 52 L1025 52 L1031 50 L1037 47 L1043 45 L1050 45 L1056 44 L1062 42 L1067 40 L1073 38 L1079 39 L1084 39 L1090 41 L1097 41 L1104 40 L1111 40 L1117 40 L1124 42 L1130 44 L1136 46 L1143 47 L1149 47 L1155 48 L1161 49 L1167 51 L1173 52 L1179 53 L1185 51 L1191 50 L1197 50 L1203 51 L1208 54 L1214 57 L1220 58 L1226 58 L1232 57 L1238 56 L1244 56 L1250 58 L1255 60 L1261 61 L1268 61 L1274 59 L1280 58 L1286 58 L1292 59 L1298 60 L1304 59 L1310 55 L1316 51 L1322 48 L1329 49 L1336 52 L1343 55 L1350 56 L1356 55 L1362 53 L1369 52 L1376 53 L1383 54 L1389 54 L1396 52 L1402 49 L1408 47 L1414 47 L1421 49 L1427 50 L1433 49 L1438 46 L1444 42 L1449 39 L1455 38 L1460 40 L1465 43 L1470 45 L1475 47 L1479 47 L1487 45 L1495 45 L1502 47 L1509 48 L1516 48 L1523 46 L1531 44 L1538 44 L1543 47 L1548 52 L1552 57 L1557 60 L1563 62 L1569 64 L1575 66 L1580 70 L1582 76 L1584 83 L1586 89 L1588 94 L1592 98 L1595 102 L1597 107 L1599 113 L1599 119 L1600 125 L1603 131 L1607 136 L1612 142 L1614 148 L1614 155 L1611 162 L1609 169 L1610 176 L1612 182 L1615 189 L1615 196 L1615 202 L1614 209 L1615 216 L1618 222 L1621 228 L1622 234 L1622 240 L1621 246 L1621 252 L1623 258 L1625 264 L1628 270 L1629 276 L1627 283 L1625 289 L1622 295 L1621 301 L1621 307 L1622 313 L1621 320 L1620 326 L1619 332 L1618 338 L1618 344 L1619 350 L1619 356 L1618 362 L1617 368 L1616 374 L1616 380 L1617 386 L1617 393 L1618 399 L1618 405 L1618 411 L1618 417 L1617 423 L1617 429 L1618 435 L1619 441 L1619 447 L1619 453 L1620 459 L1621 465 L1623 471 L1624 477 L1624 483 L1622 489 L1620 495 L1617 501 L1615 507 L1615 513 L1615 519 L1615 525 L1614 531 L1613 537 L1613 544 L1614 551 L1615 557 L1615 564 L1614 571 L1614 577 L1614 584 L1616 591 L1618 598 L1617 605 L1614 611 L1609 617 L1605 622 L1603 628 L1602 634 L1601 639 L1599 645 L1597 650 L1594 655 L1593 661 L1591 667 L1589 673 L1586 678 L1582 681 L1578 684 L1573 687 L1568 689 L1564 692 L1560 696 L1556 700 L1552 703 L1546 704 L1539 704 L1531 702 L1524 702 L1517 704 L1509 707 L1500 709 L1490 713 L1480 720 L1476 722 L1472 723 L1467 723 L1463 722 L1458 720 L1453 718 L1447 718 L1442 719 L1437 721 L1431 722 L1426 723 L1420 722 L1414 722 L1408 722 L1402 723 L1395 725 L1389 726 L1382 726 L1376 727 L1369 728 L1363 731 L1356 733 L1349 733 L1342 729 L1335 725 L1328 721 L1321 720 L1315 720 L1308 720 L1301 719 L1294 719 L1287 719 L1280 720 L1273 721 L1266 720 L1259 719 L1252 718 L1245 719 L1239 720 L1232 721 L1225 720 L1219 718 L1212 716 L1206 715 L1200 716 L1194 716 L1187 717 L1182 718 L1176 718 L1170 719 L1164 720 L1159 721 L1154 721 L1149 721 L1144 721 L1139 720 L1134 720 L1130 719 L1120 720 L1111 721 L1103 721 L1095 720 L1087 722 L1080 725 L1074 724 L1067 720 L1061 717 L1055 716 L1049 717 L1044 718 L1039 719 L1035 720 L1030 721 L1025 723 L1021 726 L1016 728 L1012 729 L1007 728 L1002 726 L997 726 L991 727 L986 731 L980 732 L974 730 L968 726 L963 723 L958 722 L953 722 L947 723 L942 722 L937 722 L931 723 L925 725 L919 726 L914 725 L910 720 L906 713 L902 707 L896 705 L890 705 L884 704 L878 699 L871 695 L864 694 L856 695 L848 694 L839 694 L830 701 L825 703 L821 703 L816 700 L811 695 L805 691 L800 691 L794 693 L789 696 L783 698 L778 699 L772 702 L766 706 L760 709 L754 709 L748 708 L741 708 L735 712 L729 715 L722 714 L715 709 L708 703 L701 702 L695 704 L688 705 L681 706 L675 708 L668 712 L662 714 L655 711 L647 707 L641 706 L634 709 L628 711 L621 711 L614 709 L607 709 L601 711 L595 714 L589 715 L582 717 L576 720 L571 724 L565 725 L559 724 L553 721 L547 720 L541 721 L536 722 L530 722 L525 722 L520 722 L512 724 L505 724 L498 724 L491 725 L484 725 L477 724 L470 724 L463 725 L457 727 L451 729 L445 730 L438 728 L432 726 L426 724 L420 724 L415 724 L409 725 L403 724 L398 722 L392 720 L387 719 L381 719 L376 720 L370 720 L365 720 L359 719 L354 718 L348 719 L343 722 L337 727 L331 731 L325 732 L320 730 L314 727 L307 725 L301 725 L294 726 L287 727 L281 725 L274 724 L268 724 L261 726 L254 729 L247 729 L241 726 L235 723 L228 723 L221 725 L215 728 L208 728 L202 724 L197 718 L192 713 L186 710 L181 708 L175 706 L170 704 L166 701 L161 698 L156 697 L151 698 L146 700 L141 701 L133 700 L127 695 L122 690 L116 687 L109 687 L102 687 L97 684 L93 680 L91 674 L88 669 L85 665 L80 661 L76 657 L72 652 L70 646 L67 641 L63 637 L57 633 L50 630 L45 625 L44 619 L45 612 L47 605 L48 598 L47 592 L45 585 L45 579 L47 572 L49 565 L49 558 L48 551 L47 545 L47 538 L49 531 L50 525 L48 519 L44 513 L41 507 L40 501 L41 495 L43 489 L45 483 L45 477 L44 471 L44 465 L43 460 L44 454 L43 448 L42 443 L40 437 L38 431 L37 425 L37 419 L38 413 L38 406 L38 400 L37 393 L38 387 L40 380 Z"></path><path class="waterline w3" d="M40 380 L40 374 L39 369 L38 363 L38 357 L39 351 L40 345 L41 339 L41 332 L41 326 L42 320 L43 313 L45 307 L46 301 L47 294 L48 288 L49 281 L53 275 L56 269 L59 263 L58 257 L55 250 L53 244 L52 237 L53 232 L55 226 L57 221 L57 215 L58 208 L58 201 L61 195 L64 188 L64 182 L63 175 L61 167 L62 161 L65 155 L69 149 L72 144 L72 137 L71 130 L70 123 L70 116 L73 111 L78 106 L83 102 L87 98 L91 94 L97 90 L102 88 L109 88 L115 88 L121 88 L126 85 L129 80 L134 76 L139 72 L145 72 L151 73 L158 74 L164 73 L169 70 L175 66 L182 64 L188 64 L195 64 L202 63 L209 61 L216 60 L223 62 L231 65 L236 65 L241 63 L246 58 L252 52 L258 48 L264 47 L270 48 L276 50 L283 50 L289 50 L296 49 L302 50 L309 53 L315 55 L321 56 L328 55 L335 55 L341 58 L347 63 L353 67 L360 68 L366 67 L373 64 L379 62 L386 63 L392 65 L397 67 L403 68 L409 68 L415 69 L420 70 L427 72 L435 73 L442 72 L448 69 L454 66 L460 64 L467 63 L473 63 L479 63 L485 60 L490 56 L496 53 L501 51 L507 49 L513 48 L518 47 L524 46 L530 45 L536 44 L542 44 L548 44 L554 44 L560 43 L566 41 L572 42 L578 42 L584 41 L590 39 L596 37 L602 37 L609 39 L615 39 L621 38 L627 37 L633 38 L639 39 L645 39 L651 41 L657 44 L663 46 L669 45 L676 39 L682 35 L688 33 L694 34 L700 35 L706 36 L712 37 L718 39 L724 40 L730 40 L735 41 L740 44 L744 49 L749 52 L756 51 L763 49 L769 48 L774 51 L779 56 L784 61 L789 67 L794 73 L800 77 L808 76 L816 74 L823 76 L831 79 L840 75 L845 72 L850 69 L855 69 L860 69 L866 69 L871 69 L877 72 L883 73 L889 72 L894 65 L900 59 L906 56 L912 57 L919 57 L925 56 L931 56 L938 57 L945 57 L952 57 L959 59 L966 62 L973 63 L979 59 L985 53 L992 51 L998 51 L1005 52 L1012 52 L1019 52 L1025 52 L1031 50 L1037 47 L1043 45 L1050 45 L1056 44 L1062 42 L1067 40 L1073 38 L1079 39 L1084 39 L1090 41 L1097 41 L1104 40 L1111 40 L1117 40 L1124 42 L1130 44 L1136 46 L1143 47 L1149 47 L1155 48 L1161 49 L1167 51 L1173 52 L1179 53 L1185 51 L1191 50 L1197 50 L1203 51 L1208 54 L1214 57 L1220 58 L1226 58 L1232 57 L1238 56 L1244 56 L1250 58 L1255 60 L1261 61 L1268 61 L1274 59 L1280 58 L1286 58 L1292 59 L1298 60 L1304 59 L1310 55 L1316 51 L1322 48 L1329 49 L1336 52 L1343 55 L1350 56 L1356 55 L1362 53 L1369 52 L1376 53 L1383 54 L1389 54 L1396 52 L1402 49 L1408 47 L1414 47 L1421 49 L1427 50 L1433 49 L1438 46 L1444 42 L1449 39 L1455 38 L1460 40 L1465 43 L1470 45 L1475 47 L1479 47 L1487 45 L1495 45 L1502 47 L1509 48 L1516 48 L1523 46 L1531 44 L1538 44 L1543 47 L1548 52 L1552 57 L1557 60 L1563 62 L1569 64 L1575 66 L1580 70 L1582 76 L1584 83 L1586 89 L1588 94 L1592 98 L1595 102 L1597 107 L1599 113 L1599 119 L1600 125 L1603 131 L1607 136 L1612 142 L1614 148 L1614 155 L1611 162 L1609 169 L1610 176 L1612 182 L1615 189 L1615 196 L1615 202 L1614 209 L1615 216 L1618 222 L1621 228 L1622 234 L1622 240 L1621 246 L1621 252 L1623 258 L1625 264 L1628 270 L1629 276 L1627 283 L1625 289 L1622 295 L1621 301 L1621 307 L1622 313 L1621 320 L1620 326 L1619 332 L1618 338 L1618 344 L1619 350 L1619 356 L1618 362 L1617 368 L1616 374 L1616 380 L1617 386 L1617 393 L1618 399 L1618 405 L1618 411 L1618 417 L1617 423 L1617 429 L1618 435 L1619 441 L1619 447 L1619 453 L1620 459 L1621 465 L1623 471 L1624 477 L1624 483 L1622 489 L1620 495 L1617 501 L1615 507 L1615 513 L1615 519 L1615 525 L1614 531 L1613 537 L1613 544 L1614 551 L1615 557 L1615 564 L1614 571 L1614 577 L1614 584 L1616 591 L1618 598 L1617 605 L1614 611 L1609 617 L1605 622 L1603 628 L1602 634 L1601 639 L1599 645 L1597 650 L1594 655 L1593 661 L1591 667 L1589 673 L1586 678 L1582 681 L1578 684 L1573 687 L1568 689 L1564 692 L1560 696 L1556 700 L1552 703 L1546 704 L1539 704 L1531 702 L1524 702 L1517 704 L1509 707 L1500 709 L1490 713 L1480 720 L1476 722 L1472 723 L1467 723 L1463 722 L1458 720 L1453 718 L1447 718 L1442 719 L1437 721 L1431 722 L1426 723 L1420 722 L1414 722 L1408 722 L1402 723 L1395 725 L1389 726 L1382 726 L1376 727 L1369 728 L1363 731 L1356 733 L1349 733 L1342 729 L1335 725 L1328 721 L1321 720 L1315 720 L1308 720 L1301 719 L1294 719 L1287 719 L1280 720 L1273 721 L1266 720 L1259 719 L1252 718 L1245 719 L1239 720 L1232 721 L1225 720 L1219 718 L1212 716 L1206 715 L1200 716 L1194 716 L1187 717 L1182 718 L1176 718 L1170 719 L1164 720 L1159 721 L1154 721 L1149 721 L1144 721 L1139 720 L1134 720 L1130 719 L1120 720 L1111 721 L1103 721 L1095 720 L1087 722 L1080 725 L1074 724 L1067 720 L1061 717 L1055 716 L1049 717 L1044 718 L1039 719 L1035 720 L1030 721 L1025 723 L1021 726 L1016 728 L1012 729 L1007 728 L1002 726 L997 726 L991 727 L986 731 L980 732 L974 730 L968 726 L963 723 L958 722 L953 722 L947 723 L942 722 L937 722 L931 723 L925 725 L919 726 L914 725 L910 720 L906 713 L902 707 L896 705 L890 705 L884 704 L878 699 L871 695 L864 694 L856 695 L848 694 L839 694 L830 701 L825 703 L821 703 L816 700 L811 695 L805 691 L800 691 L794 693 L789 696 L783 698 L778 699 L772 702 L766 706 L760 709 L754 709 L748 708 L741 708 L735 712 L729 715 L722 714 L715 709 L708 703 L701 702 L695 704 L688 705 L681 706 L675 708 L668 712 L662 714 L655 711 L647 707 L641 706 L634 709 L628 711 L621 711 L614 709 L607 709 L601 711 L595 714 L589 715 L582 717 L576 720 L571 724 L565 725 L559 724 L553 721 L547 720 L541 721 L536 722 L530 722 L525 722 L520 722 L512 724 L505 724 L498 724 L491 725 L484 725 L477 724 L470 724 L463 725 L457 727 L451 729 L445 730 L438 728 L432 726 L426 724 L420 724 L415 724 L409 725 L403 724 L398 722 L392 720 L387 719 L381 719 L376 720 L370 720 L365 720 L359 719 L354 718 L348 719 L343 722 L337 727 L331 731 L325 732 L320 730 L314 727 L307 725 L301 725 L294 726 L287 727 L281 725 L274 724 L268 724 L261 726 L254 729 L247 729 L241 726 L235 723 L228 723 L221 725 L215 728 L208 728 L202 724 L197 718 L192 713 L186 710 L181 708 L175 706 L170 704 L166 701 L161 698 L156 697 L151 698 L146 700 L141 701 L133 700 L127 695 L122 690 L116 687 L109 687 L102 687 L97 684 L93 680 L91 674 L88 669 L85 665 L80 661 L76 657 L72 652 L70 646 L67 641 L63 637 L57 633 L50 630 L45 625 L44 619 L45 612 L47 605 L48 598 L47 592 L45 585 L45 579 L47 572 L49 565 L49 558 L48 551 L47 545 L47 538 L49 531 L50 525 L48 519 L44 513 L41 507 L40 501 L41 495 L43 489 L45 483 L45 477 L44 471 L44 465 L43 460 L44 454 L43 448 L42 443 L40 437 L38 431 L37 425 L37 419 L38 413 L38 406 L38 400 L37 393 L38 387 L40 380 Z"></path><path class="waterline w4" d="M40 380 L40 374 L39 369 L38 363 L38 357 L39 351 L40 345 L41 339 L41 332 L41 326 L42 320 L43 313 L45 307 L46 301 L47 294 L48 288 L49 281 L53 275 L56 269 L59 263 L58 257 L55 250 L53 244 L52 237 L53 232 L55 226 L57 221 L57 215 L58 208 L58 201 L61 195 L64 188 L64 182 L63 175 L61 167 L62 161 L65 155 L69 149 L72 144 L72 137 L71 130 L70 123 L70 116 L73 111 L78 106 L83 102 L87 98 L91 94 L97 90 L102 88 L109 88 L115 88 L121 88 L126 85 L129 80 L134 76 L139 72 L145 72 L151 73 L158 74 L164 73 L169 70 L175 66 L182 64 L188 64 L195 64 L202 63 L209 61 L216 60 L223 62 L231 65 L236 65 L241 63 L246 58 L252 52 L258 48 L264 47 L270 48 L276 50 L283 50 L289 50 L296 49 L302 50 L309 53 L315 55 L321 56 L328 55 L335 55 L341 58 L347 63 L353 67 L360 68 L366 67 L373 64 L379 62 L386 63 L392 65 L397 67 L403 68 L409 68 L415 69 L420 70 L427 72 L435 73 L442 72 L448 69 L454 66 L460 64 L467 63 L473 63 L479 63 L485 60 L490 56 L496 53 L501 51 L507 49 L513 48 L518 47 L524 46 L530 45 L536 44 L542 44 L548 44 L554 44 L560 43 L566 41 L572 42 L578 42 L584 41 L590 39 L596 37 L602 37 L609 39 L615 39 L621 38 L627 37 L633 38 L639 39 L645 39 L651 41 L657 44 L663 46 L669 45 L676 39 L682 35 L688 33 L694 34 L700 35 L706 36 L712 37 L718 39 L724 40 L730 40 L735 41 L740 44 L744 49 L749 52 L756 51 L763 49 L769 48 L774 51 L779 56 L784 61 L789 67 L794 73 L800 77 L808 76 L816 74 L823 76 L831 79 L840 75 L845 72 L850 69 L855 69 L860 69 L866 69 L871 69 L877 72 L883 73 L889 72 L894 65 L900 59 L906 56 L912 57 L919 57 L925 56 L931 56 L938 57 L945 57 L952 57 L959 59 L966 62 L973 63 L979 59 L985 53 L992 51 L998 51 L1005 52 L1012 52 L1019 52 L1025 52 L1031 50 L1037 47 L1043 45 L1050 45 L1056 44 L1062 42 L1067 40 L1073 38 L1079 39 L1084 39 L1090 41 L1097 41 L1104 40 L1111 40 L1117 40 L1124 42 L1130 44 L1136 46 L1143 47 L1149 47 L1155 48 L1161 49 L1167 51 L1173 52 L1179 53 L1185 51 L1191 50 L1197 50 L1203 51 L1208 54 L1214 57 L1220 58 L1226 58 L1232 57 L1238 56 L1244 56 L1250 58 L1255 60 L1261 61 L1268 61 L1274 59 L1280 58 L1286 58 L1292 59 L1298 60 L1304 59 L1310 55 L1316 51 L1322 48 L1329 49 L1336 52 L1343 55 L1350 56 L1356 55 L1362 53 L1369 52 L1376 53 L1383 54 L1389 54 L1396 52 L1402 49 L1408 47 L1414 47 L1421 49 L1427 50 L1433 49 L1438 46 L1444 42 L1449 39 L1455 38 L1460 40 L1465 43 L1470 45 L1475 47 L1479 47 L1487 45 L1495 45 L1502 47 L1509 48 L1516 48 L1523 46 L1531 44 L1538 44 L1543 47 L1548 52 L1552 57 L1557 60 L1563 62 L1569 64 L1575 66 L1580 70 L1582 76 L1584 83 L1586 89 L1588 94 L1592 98 L1595 102 L1597 107 L1599 113 L1599 119 L1600 125 L1603 131 L1607 136 L1612 142 L1614 148 L1614 155 L1611 162 L1609 169 L1610 176 L1612 182 L1615 189 L1615 196 L1615 202 L1614 209 L1615 216 L1618 222 L1621 228 L1622 234 L1622 240 L1621 246 L1621 252 L1623 258 L1625 264 L1628 270 L1629 276 L1627 283 L1625 289 L1622 295 L1621 301 L1621 307 L1622 313 L1621 320 L1620 326 L1619 332 L1618 338 L1618 344 L1619 350 L1619 356 L1618 362 L1617 368 L1616 374 L1616 380 L1617 386 L1617 393 L1618 399 L1618 405 L1618 411 L1618 417 L1617 423 L1617 429 L1618 435 L1619 441 L1619 447 L1619 453 L1620 459 L1621 465 L1623 471 L1624 477 L1624 483 L1622 489 L1620 495 L1617 501 L1615 507 L1615 513 L1615 519 L1615 525 L1614 531 L1613 537 L1613 544 L1614 551 L1615 557 L1615 564 L1614 571 L1614 577 L1614 584 L1616 591 L1618 598 L1617 605 L1614 611 L1609 617 L1605 622 L1603 628 L1602 634 L1601 639 L1599 645 L1597 650 L1594 655 L1593 661 L1591 667 L1589 673 L1586 678 L1582 681 L1578 684 L1573 687 L1568 689 L1564 692 L1560 696 L1556 700 L1552 703 L1546 704 L1539 704 L1531 702 L1524 702 L1517 704 L1509 707 L1500 709 L1490 713 L1480 720 L1476 722 L1472 723 L1467 723 L1463 722 L1458 720 L1453 718 L1447 718 L1442 719 L1437 721 L1431 722 L1426 723 L1420 722 L1414 722 L1408 722 L1402 723 L1395 725 L1389 726 L1382 726 L1376 727 L1369 728 L1363 731 L1356 733 L1349 733 L1342 729 L1335 725 L1328 721 L1321 720 L1315 720 L1308 720 L1301 719 L1294 719 L1287 719 L1280 720 L1273 721 L1266 720 L1259 719 L1252 718 L1245 719 L1239 720 L1232 721 L1225 720 L1219 718 L1212 716 L1206 715 L1200 716 L1194 716 L1187 717 L1182 718 L1176 718 L1170 719 L1164 720 L1159 721 L1154 721 L1149 721 L1144 721 L1139 720 L1134 720 L1130 719 L1120 720 L1111 721 L1103 721 L1095 720 L1087 722 L1080 725 L1074 724 L1067 720 L1061 717 L1055 716 L1049 717 L1044 718 L1039 719 L1035 720 L1030 721 L1025 723 L1021 726 L1016 728 L1012 729 L1007 728 L1002 726 L997 726 L991 727 L986 731 L980 732 L974 730 L968 726 L963 723 L958 722 L953 722 L947 723 L942 722 L937 722 L931 723 L925 725 L919 726 L914 725 L910 720 L906 713 L902 707 L896 705 L890 705 L884 704 L878 699 L871 695 L864 694 L856 695 L848 694 L839 694 L830 701 L825 703 L821 703 L816 700 L811 695 L805 691 L800 691 L794 693 L789 696 L783 698 L778 699 L772 702 L766 706 L760 709 L754 709 L748 708 L741 708 L735 712 L729 715 L722 714 L715 709 L708 703 L701 702 L695 704 L688 705 L681 706 L675 708 L668 712 L662 714 L655 711 L647 707 L641 706 L634 709 L628 711 L621 711 L614 709 L607 709 L601 711 L595 714 L589 715 L582 717 L576 720 L571 724 L565 725 L559 724 L553 721 L547 720 L541 721 L536 722 L530 722 L525 722 L520 722 L512 724 L505 724 L498 724 L491 725 L484 725 L477 724 L470 724 L463 725 L457 727 L451 729 L445 730 L438 728 L432 726 L426 724 L420 724 L415 724 L409 725 L403 724 L398 722 L392 720 L387 719 L381 719 L376 720 L370 720 L365 720 L359 719 L354 718 L348 719 L343 722 L337 727 L331 731 L325 732 L320 730 L314 727 L307 725 L301 725 L294 726 L287 727 L281 725 L274 724 L268 724 L261 726 L254 729 L247 729 L241 726 L235 723 L228 723 L221 725 L215 728 L208 728 L202 724 L197 718 L192 713 L186 710 L181 708 L175 706 L170 704 L166 701 L161 698 L156 697 L151 698 L146 700 L141 701 L133 700 L127 695 L122 690 L116 687 L109 687 L102 687 L97 684 L93 680 L91 674 L88 669 L85 665 L80 661 L76 657 L72 652 L70 646 L67 641 L63 637 L57 633 L50 630 L45 625 L44 619 L45 612 L47 605 L48 598 L47 592 L45 585 L45 579 L47 572 L49 565 L49 558 L48 551 L47 545 L47 538 L49 531 L50 525 L48 519 L44 513 L41 507 L40 501 L41 495 L43 489 L45 483 L45 477 L44 471 L44 465 L43 460 L44 454 L43 448 L42 443 L40 437 L38 431 L37 425 L37 419 L38 413 L38 406 L38 400 L37 393 L38 387 L40 380 Z"></path>
+<path class="region shp" d="M40 380 L40 374 L39 369 L38 363 L38 357 L39 351 L40 345 L41 339 L41 332 L41 326 L42 320 L43 313 L45 307 L46 301 L47 294 L48 288 L49 281 L53 275 L56 269 L59 263 L58 257 L55 250 L53 244 L52 237 L53 232 L55 226 L57 221 L57 215 L58 208 L58 201 L61 195 L64 188 L64 182 L63 175 L61 167 L62 161 L65 155 L69 149 L72 144 L72 137 L71 130 L70 123 L70 116 L73 111 L78 106 L83 102 L87 98 L91 94 L97 90 L102 88 L109 88 L115 88 L121 88 L126 85 L129 80 L134 76 L139 72 L145 72 L151 73 L158 74 L164 73 L169 70 L175 66 L182 64 L188 64 L195 64 L202 63 L209 61 L216 60 L223 62 L231 65 L236 65 L241 63 L246 58 L252 52 L258 48 L264 47 L270 48 L276 50 L283 50 L289 50 L296 49 L302 50 L309 53 L315 55 L321 56 L328 55 L335 55 L341 58 L347 63 L353 67 L360 68 L366 67 L373 64 L379 62 L386 63 L392 65 L397 67 L403 68 L409 68 L415 69 L420 70 L427 72 L435 73 L442 72 L448 69 L454 66 L460 64 L467 63 L473 63 L479 63 L485 60 L490 56 L496 53 L501 51 L507 49 L513 48 L518 47 L524 46 L530 45 L536 44 L542 44 L548 44 L554 44 L560 43 L561 46 L561 50 L561 54 L560 59 L560 64 L559 69 L559 74 L558 80 L557 86 L556 92 L554 98 L553 105 L552 111 L550 118 L548 125 L546 132 L544 139 L542 146 L540 153 L539 160 L539 168 L541 175 L543 182 L546 189 L550 196 L553 202 L556 209 L558 215 L559 221 L559 227 L558 234 L556 241 L554 247 L552 254 L551 262 L551 269 L551 276 L553 283 L554 290 L556 297 L557 304 L557 310 L557 317 L556 324 L555 331 L554 337 L553 343 L552 349 L552 355 L553 360 L553 365 L554 370 L556 374 L557 378 L558 382 L560 385 L548 399 L544 393 L545 388 L547 389 L541 379 L520 388 L516 388 L513 388 L509 388 L504 388 L500 388 L495 387 L490 386 L485 385 L480 384 L475 382 L469 381 L464 379 L458 378 L452 377 L446 377 L439 378 L433 379 L426 380 L419 382 L412 384 L406 386 L399 387 L392 387 L385 387 L378 387 L371 386 L364 385 L357 384 L349 383 L342 382 L335 381 L328 380 L321 379 L314 377 L307 375 L301 372 L294 369 L287 366 L281 363 L274 361 L268 360 L261 360 L255 361 L249 363 L243 365 L237 367 L231 370 L225 372 L220 374 L214 376 L209 376 L205 377 L200 377 L191 376 L182 374 L173 372 L165 371 L157 371 L149 371 L141 372 L134 373 L127 374 L120 374 L113 374 L106 374 L100 374 L94 374 L88 374 L82 375 L77 375 L72 376 L67 376 L63 377 L58 378 L54 379 L50 379 L47 380 L43 380 L40 380 Z"></path><path class="region gpkg" d="M560 43 L566 41 L572 42 L578 42 L584 41 L590 39 L596 37 L602 37 L609 39 L615 39 L621 38 L627 37 L633 38 L639 39 L645 39 L651 41 L657 44 L663 46 L669 45 L676 39 L682 35 L688 33 L694 34 L700 35 L706 36 L712 37 L718 39 L724 40 L730 40 L735 41 L740 44 L744 49 L749 52 L756 51 L763 49 L769 48 L774 51 L779 56 L784 61 L789 67 L794 73 L800 77 L808 76 L816 74 L823 76 L831 79 L840 75 L845 72 L850 69 L855 69 L860 69 L866 69 L871 69 L877 72 L883 73 L889 72 L894 65 L900 59 L906 56 L912 57 L919 57 L925 56 L931 56 L938 57 L945 57 L952 57 L959 59 L966 62 L973 63 L979 59 L985 53 L992 51 L998 51 L1005 52 L1012 52 L1019 52 L1025 52 L1031 50 L1037 47 L1043 45 L1050 45 L1056 44 L1062 42 L1067 40 L1073 38 L1079 39 L1084 39 L1090 41 L1089 44 L1088 48 L1088 52 L1088 56 L1088 61 L1088 66 L1089 71 L1090 77 L1091 83 L1092 89 L1093 95 L1094 101 L1095 108 L1097 114 L1098 121 L1100 128 L1102 135 L1104 142 L1105 148 L1105 156 L1105 163 L1104 170 L1103 177 L1102 183 L1101 190 L1102 197 L1103 203 L1105 209 L1106 215 L1108 221 L1109 228 L1109 235 L1107 242 L1105 249 L1100 255 L1096 262 L1091 269 L1088 276 L1086 283 L1086 290 L1088 297 L1090 304 L1093 311 L1095 318 L1097 325 L1098 332 L1098 338 L1097 344 L1096 349 L1094 355 L1093 360 L1092 365 L1091 369 L1091 373 L1090 377 L1090 380 L1086 380 L1083 379 L1079 379 L1074 379 L1070 379 L1065 379 L1061 379 L1056 379 L1050 380 L1045 381 L1039 381 L1034 382 L1028 383 L1022 384 L1016 385 L1010 385 L1003 385 L997 384 L991 383 L984 381 L978 378 L971 376 L964 373 L958 371 L951 369 L944 368 L937 367 L930 368 L923 368 L916 369 L909 370 L902 371 L895 372 L888 372 L882 371 L875 371 L868 370 L862 369 L855 369 L848 368 L842 369 L836 369 L829 370 L823 372 L817 373 L811 374 L806 375 L800 376 L793 376 L787 376 L780 376 L773 375 L766 374 L759 373 L752 372 L746 372 L739 373 L732 374 L725 375 L718 377 L711 379 L705 381 L698 382 L691 383 L684 383 L678 383 L671 381 L665 380 L658 378 L651 377 L645 376 L639 375 L633 375 L627 375 L621 375 L615 376 L610 377 L604 378 L599 379 L594 380 L589 381 L585 382 L580 382 L576 383 L571 383 L567 384 L564 384 L560 385 L558 382 L557 378 L556 374 L554 370 L553 365 L553 360 L552 355 L552 349 L553 343 L554 337 L555 331 L556 324 L557 317 L557 310 L557 304 L556 297 L554 290 L553 283 L551 276 L551 269 L551 262 L552 254 L554 247 L556 241 L558 234 L559 227 L559 221 L558 215 L556 209 L553 202 L550 196 L546 189 L543 182 L541 175 L539 168 L539 160 L540 153 L542 146 L544 139 L546 132 L548 125 L550 118 L552 111 L553 105 L554 98 L556 92 L557 86 L558 80 L559 74 L559 69 L560 64 L560 59 L561 54 L561 50 L561 46 L560 43 Z"></path><path class="region geojson" d="M1090 41 L1097 41 L1104 40 L1111 40 L1117 40 L1124 42 L1130 44 L1136 46 L1143 47 L1149 47 L1155 48 L1161 49 L1167 51 L1173 52 L1179 53 L1185 51 L1191 50 L1197 50 L1203 51 L1208 54 L1214 57 L1220 58 L1226 58 L1232 57 L1238 56 L1244 56 L1250 58 L1255 60 L1261 61 L1268 61 L1274 59 L1280 58 L1286 58 L1292 59 L1298 60 L1304 59 L1310 55 L1316 51 L1322 48 L1329 49 L1336 52 L1343 55 L1350 56 L1356 55 L1362 53 L1369 52 L1376 53 L1383 54 L1389 54 L1396 52 L1402 49 L1408 47 L1414 47 L1421 49 L1427 50 L1433 49 L1438 46 L1444 42 L1449 39 L1455 38 L1460 40 L1465 43 L1470 45 L1475 47 L1479 47 L1487 45 L1495 45 L1502 47 L1509 48 L1516 48 L1523 46 L1531 44 L1538 44 L1543 47 L1548 52 L1552 57 L1557 60 L1563 62 L1569 64 L1575 66 L1580 70 L1582 76 L1584 83 L1586 89 L1588 94 L1592 98 L1595 102 L1597 107 L1599 113 L1599 119 L1600 125 L1603 131 L1607 136 L1612 142 L1614 148 L1614 155 L1611 162 L1609 169 L1610 176 L1612 182 L1615 189 L1615 196 L1615 202 L1614 209 L1615 216 L1618 222 L1621 228 L1622 234 L1622 240 L1621 246 L1621 252 L1623 258 L1625 264 L1628 270 L1629 276 L1627 283 L1625 289 L1622 295 L1621 301 L1621 307 L1622 313 L1621 320 L1620 326 L1619 332 L1618 338 L1618 344 L1619 350 L1619 356 L1618 362 L1617 368 L1616 374 L1616 380 L1613 378 L1609 378 L1605 377 L1601 377 L1597 376 L1593 376 L1588 376 L1583 377 L1578 378 L1573 380 L1567 381 L1562 384 L1556 386 L1550 388 L1544 390 L1538 391 L1532 393 L1525 394 L1519 394 L1512 395 L1505 395 L1498 396 L1491 397 L1484 398 L1477 399 L1470 399 L1463 398 L1456 397 L1449 395 L1442 392 L1434 389 L1427 385 L1420 383 L1413 381 L1407 380 L1400 380 L1394 381 L1389 383 L1383 385 L1377 388 L1371 390 L1365 393 L1359 394 L1352 395 L1346 395 L1339 395 L1333 394 L1326 392 L1319 391 L1312 390 L1306 390 L1299 390 L1292 391 L1285 392 L1278 393 L1271 394 L1264 394 L1257 394 L1250 394 L1244 393 L1237 391 L1230 390 L1224 389 L1218 388 L1211 388 L1205 388 L1199 388 L1193 388 L1187 388 L1181 388 L1175 388 L1170 387 L1165 386 L1160 385 L1155 384 L1150 383 L1146 383 L1142 382 L1137 382 L1134 382 L1130 383 L1113 386 L1108 386 L1111 382 L1114 379 L1108 383 L1090 380 L1090 377 L1091 373 L1091 369 L1092 365 L1093 360 L1094 355 L1096 349 L1097 344 L1098 338 L1098 332 L1097 325 L1095 318 L1093 311 L1090 304 L1088 297 L1086 290 L1086 283 L1088 276 L1091 269 L1096 262 L1100 255 L1105 249 L1107 242 L1109 235 L1109 228 L1108 221 L1106 215 L1105 209 L1103 203 L1102 197 L1101 190 L1102 183 L1103 177 L1104 170 L1105 163 L1105 156 L1105 148 L1104 142 L1102 135 L1100 128 L1098 121 L1097 114 L1095 108 L1094 101 L1093 95 L1092 89 L1091 83 L1090 77 L1089 71 L1088 66 L1088 61 L1088 56 L1088 52 L1088 48 L1089 44 L1090 41 Z"></path><path class="region kml" d="M40 380 L43 380 L47 380 L50 379 L54 379 L58 378 L63 377 L67 376 L72 376 L77 375 L82 375 L88 374 L94 374 L100 374 L106 374 L113 374 L120 374 L127 374 L134 373 L141 372 L149 371 L157 371 L165 371 L173 372 L182 374 L191 376 L200 377 L205 377 L209 376 L214 376 L220 374 L225 372 L231 370 L237 367 L243 365 L249 363 L255 361 L261 360 L268 360 L274 361 L281 363 L287 366 L294 369 L301 372 L307 375 L314 377 L321 379 L328 380 L335 381 L342 382 L349 383 L357 384 L364 385 L371 386 L378 387 L385 387 L392 387 L399 387 L406 386 L412 384 L419 382 L426 380 L433 379 L439 378 L446 377 L452 377 L458 378 L464 379 L469 381 L475 382 L480 384 L485 385 L490 386 L495 387 L500 388 L504 388 L509 388 L513 388 L516 388 L520 388 L521 391 L521 395 L521 399 L522 403 L522 408 L522 413 L522 419 L522 424 L522 430 L521 436 L520 443 L519 449 L519 456 L519 463 L520 470 L522 476 L525 483 L528 490 L532 497 L534 504 L536 511 L537 518 L537 525 L535 531 L534 538 L533 545 L532 551 L532 557 L532 563 L533 570 L535 577 L536 583 L538 590 L538 597 L537 605 L535 612 L532 619 L529 626 L526 632 L524 639 L522 646 L521 653 L520 660 L520 666 L520 673 L520 679 L520 685 L520 691 L520 696 L520 701 L520 706 L520 711 L520 715 L520 719 L520 722 L512 724 L505 724 L498 724 L491 725 L484 725 L477 724 L470 724 L463 725 L457 727 L451 729 L445 730 L438 728 L432 726 L426 724 L420 724 L415 724 L409 725 L403 724 L398 722 L392 720 L387 719 L381 719 L376 720 L370 720 L365 720 L359 719 L354 718 L348 719 L343 722 L337 727 L331 731 L325 732 L320 730 L314 727 L307 725 L301 725 L294 726 L287 727 L281 725 L274 724 L268 724 L261 726 L254 729 L247 729 L241 726 L235 723 L228 723 L221 725 L215 728 L208 728 L202 724 L197 718 L192 713 L186 710 L181 708 L175 706 L170 704 L166 701 L161 698 L156 697 L151 698 L146 700 L141 701 L133 700 L127 695 L122 690 L116 687 L109 687 L102 687 L97 684 L93 680 L91 674 L88 669 L85 665 L80 661 L76 657 L72 652 L70 646 L67 641 L63 637 L57 633 L50 630 L45 625 L44 619 L45 612 L47 605 L48 598 L47 592 L45 585 L45 579 L47 572 L49 565 L49 558 L48 551 L47 545 L47 538 L49 531 L50 525 L48 519 L44 513 L41 507 L40 501 L41 495 L43 489 L45 483 L45 477 L44 471 L44 465 L43 460 L44 454 L43 448 L42 443 L40 437 L38 431 L37 425 L37 419 L38 413 L38 406 L38 400 L37 393 L38 387 L40 380 Z"></path><path class="region parquet" d="M520 388 L541 379 L547 389 L545 388 L544 393 L548 399 L560 385 L564 384 L567 384 L571 383 L576 383 L580 382 L585 382 L589 381 L594 380 L599 379 L604 378 L610 377 L615 376 L621 375 L627 375 L633 375 L639 375 L645 376 L651 377 L658 378 L665 380 L671 381 L678 383 L684 383 L691 383 L698 382 L705 381 L711 379 L718 377 L725 375 L732 374 L739 373 L746 372 L752 372 L759 373 L766 374 L773 375 L780 376 L787 376 L793 376 L800 376 L806 375 L811 374 L817 373 L823 372 L829 370 L836 369 L842 369 L848 368 L855 369 L862 369 L868 370 L875 371 L882 371 L888 372 L895 372 L902 371 L909 370 L916 369 L923 368 L930 368 L937 367 L944 368 L951 369 L958 371 L964 373 L971 376 L978 378 L984 381 L991 383 L997 384 L1003 385 L1010 385 L1016 385 L1022 384 L1028 383 L1034 382 L1039 381 L1045 381 L1050 380 L1056 379 L1061 379 L1065 379 L1070 379 L1074 379 L1079 379 L1083 379 L1086 380 L1090 380 L1108 383 L1114 379 L1111 382 L1108 386 L1113 386 L1130 383 L1129 386 L1129 390 L1129 394 L1129 398 L1128 403 L1128 408 L1127 413 L1126 419 L1126 425 L1125 431 L1125 437 L1125 443 L1126 450 L1128 457 L1129 464 L1131 471 L1132 478 L1132 485 L1130 492 L1128 499 L1124 505 L1121 512 L1117 519 L1114 525 L1111 532 L1110 538 L1110 545 L1111 551 L1112 557 L1114 563 L1115 570 L1116 576 L1116 583 L1116 590 L1116 597 L1116 604 L1116 611 L1117 618 L1118 625 L1119 632 L1121 639 L1123 645 L1125 652 L1127 659 L1128 665 L1129 671 L1130 677 L1130 683 L1131 688 L1131 694 L1131 699 L1131 704 L1131 708 L1131 712 L1131 716 L1130 719 L1120 720 L1111 721 L1103 721 L1095 720 L1087 722 L1080 725 L1074 724 L1067 720 L1061 717 L1055 716 L1049 717 L1044 718 L1039 719 L1035 720 L1030 721 L1025 723 L1021 726 L1016 728 L1012 729 L1007 728 L1002 726 L997 726 L991 727 L986 731 L980 732 L974 730 L968 726 L963 723 L958 722 L953 722 L947 723 L942 722 L937 722 L931 723 L925 725 L919 726 L914 725 L910 720 L906 713 L902 707 L896 705 L890 705 L884 704 L878 699 L871 695 L864 694 L856 695 L848 694 L839 694 L830 701 L825 703 L821 703 L816 700 L811 695 L805 691 L800 691 L794 693 L789 696 L783 698 L778 699 L772 702 L766 706 L760 709 L754 709 L748 708 L741 708 L735 712 L729 715 L722 714 L715 709 L708 703 L701 702 L695 704 L688 705 L681 706 L675 708 L668 712 L662 714 L655 711 L647 707 L641 706 L634 709 L628 711 L621 711 L614 709 L607 709 L601 711 L595 714 L589 715 L582 717 L576 720 L571 724 L565 725 L559 724 L553 721 L547 720 L541 721 L536 722 L530 722 L525 722 L520 722 L520 719 L520 715 L520 711 L520 706 L520 701 L520 696 L520 691 L520 685 L520 679 L520 673 L520 666 L520 660 L521 653 L522 646 L524 639 L526 632 L529 626 L532 619 L535 612 L537 605 L538 597 L538 590 L536 583 L535 577 L533 570 L532 563 L532 557 L532 551 L533 545 L534 538 L535 531 L537 525 L537 518 L536 511 L534 504 L532 497 L528 490 L525 483 L522 476 L520 470 L519 463 L519 456 L519 449 L520 443 L521 436 L522 430 L522 424 L522 419 L522 413 L522 408 L522 403 L521 399 L521 395 L521 391 L520 388 Z"></path><path class="region csv" d="M1130 383 L1134 382 L1137 382 L1142 382 L1146 383 L1150 383 L1155 384 L1160 385 L1165 386 L1170 387 L1175 388 L1181 388 L1187 388 L1193 388 L1199 388 L1205 388 L1211 388 L1218 388 L1224 389 L1230 390 L1237 391 L1244 393 L1250 394 L1257 394 L1264 394 L1271 394 L1278 393 L1285 392 L1292 391 L1299 390 L1306 390 L1312 390 L1319 391 L1326 392 L1333 394 L1339 395 L1346 395 L1352 395 L1359 394 L1365 393 L1371 390 L1377 388 L1383 385 L1389 383 L1394 381 L1400 380 L1407 380 L1413 381 L1420 383 L1427 385 L1434 389 L1442 392 L1449 395 L1456 397 L1463 398 L1470 399 L1477 399 L1484 398 L1491 397 L1498 396 L1505 395 L1512 395 L1519 394 L1525 394 L1532 393 L1538 391 L1544 390 L1550 388 L1556 386 L1562 384 L1567 381 L1573 380 L1578 378 L1583 377 L1588 376 L1593 376 L1597 376 L1601 377 L1605 377 L1609 378 L1613 378 L1616 380 L1617 386 L1617 393 L1618 399 L1618 405 L1618 411 L1618 417 L1617 423 L1617 429 L1618 435 L1619 441 L1619 447 L1619 453 L1620 459 L1621 465 L1623 471 L1624 477 L1624 483 L1622 489 L1620 495 L1617 501 L1615 507 L1615 513 L1615 519 L1615 525 L1614 531 L1613 537 L1613 544 L1614 551 L1615 557 L1615 564 L1614 571 L1614 577 L1614 584 L1616 591 L1618 598 L1617 605 L1614 611 L1609 617 L1605 622 L1603 628 L1602 634 L1601 639 L1599 645 L1597 650 L1594 655 L1593 661 L1591 667 L1589 673 L1586 678 L1582 681 L1578 684 L1573 687 L1568 689 L1564 692 L1560 696 L1556 700 L1552 703 L1546 704 L1539 704 L1531 702 L1524 702 L1517 704 L1509 707 L1500 709 L1490 713 L1480 720 L1476 722 L1472 723 L1467 723 L1463 722 L1458 720 L1453 718 L1447 718 L1442 719 L1437 721 L1431 722 L1426 723 L1420 722 L1414 722 L1408 722 L1402 723 L1395 725 L1389 726 L1382 726 L1376 727 L1369 728 L1363 731 L1356 733 L1349 733 L1342 729 L1335 725 L1328 721 L1321 720 L1315 720 L1308 720 L1301 719 L1294 719 L1287 719 L1280 720 L1273 721 L1266 720 L1259 719 L1252 718 L1245 719 L1239 720 L1232 721 L1225 720 L1219 718 L1212 716 L1206 715 L1200 716 L1194 716 L1187 717 L1182 718 L1176 718 L1170 719 L1164 720 L1159 721 L1154 721 L1149 721 L1144 721 L1139 720 L1134 720 L1130 719 L1131 716 L1131 712 L1131 708 L1131 704 L1131 699 L1131 694 L1131 688 L1130 683 L1130 677 L1129 671 L1128 665 L1127 659 L1125 652 L1123 645 L1121 639 L1119 632 L1118 625 L1117 618 L1116 611 L1116 604 L1116 597 L1116 590 L1116 583 L1116 576 L1115 570 L1114 563 L1112 557 L1111 551 L1110 545 L1110 538 L1111 532 L1114 525 L1117 519 L1121 512 L1124 505 L1128 499 L1130 492 L1132 485 L1132 478 L1131 471 L1129 464 L1128 457 L1126 450 L1125 443 L1125 437 L1125 431 L1126 425 L1126 419 L1127 413 L1128 408 L1128 403 L1129 398 L1129 394 L1129 390 L1129 386 L1130 383 Z"></path>
+<path class="border-halo" d="M40 380 L43 380 L47 380 L50 379 L54 379 L58 378 L63 377 L67 376 L72 376 L77 375 L82 375 L88 374 L94 374 L100 374 L106 374 L113 374 L120 374 L127 374 L134 373 L141 372 L149 371 L157 371 L165 371 L173 372 L182 374 L191 376 L200 377 L205 377 L209 376 L214 376 L220 374 L225 372 L231 370 L237 367 L243 365 L249 363 L255 361 L261 360 L268 360 L274 361 L281 363 L287 366 L294 369 L301 372 L307 375 L314 377 L321 379 L328 380 L335 381 L342 382 L349 383 L357 384 L364 385 L371 386 L378 387 L385 387 L392 387 L399 387 L406 386 L412 384 L419 382 L426 380 L433 379 L439 378 L446 377 L452 377 L458 378 L464 379 L469 381 L475 382 L480 384 L485 385 L490 386 L495 387 L500 388 L504 388 L509 388 L513 388 L516 388 L520 388 L541 379 L547 389 L545 388 L544 393 L548 399 L560 385 L564 384 L567 384 L571 383 L576 383 L580 382 L585 382 L589 381 L594 380 L599 379 L604 378 L610 377 L615 376 L621 375 L627 375 L633 375 L639 375 L645 376 L651 377 L658 378 L665 380 L671 381 L678 383 L684 383 L691 383 L698 382 L705 381 L711 379 L718 377 L725 375 L732 374 L739 373 L746 372 L752 372 L759 373 L766 374 L773 375 L780 376 L787 376 L793 376 L800 376 L806 375 L811 374 L817 373 L823 372 L829 370 L836 369 L842 369 L848 368 L855 369 L862 369 L868 370 L875 371 L882 371 L888 372 L895 372 L902 371 L909 370 L916 369 L923 368 L930 368 L937 367 L944 368 L951 369 L958 371 L964 373 L971 376 L978 378 L984 381 L991 383 L997 384 L1003 385 L1010 385 L1016 385 L1022 384 L1028 383 L1034 382 L1039 381 L1045 381 L1050 380 L1056 379 L1061 379 L1065 379 L1070 379 L1074 379 L1079 379 L1083 379 L1086 380 L1090 380 L1108 383 L1114 379 L1111 382 L1108 386 L1113 386 L1130 383 L1134 382 L1137 382 L1142 382 L1146 383 L1150 383 L1155 384 L1160 385 L1165 386 L1170 387 L1175 388 L1181 388 L1187 388 L1193 388 L1199 388 L1205 388 L1211 388 L1218 388 L1224 389 L1230 390 L1237 391 L1244 393 L1250 394 L1257 394 L1264 394 L1271 394 L1278 393 L1285 392 L1292 391 L1299 390 L1306 390 L1312 390 L1319 391 L1326 392 L1333 394 L1339 395 L1346 395 L1352 395 L1359 394 L1365 393 L1371 390 L1377 388 L1383 385 L1389 383 L1394 381 L1400 380 L1407 380 L1413 381 L1420 383 L1427 385 L1434 389 L1442 392 L1449 395 L1456 397 L1463 398 L1470 399 L1477 399 L1484 398 L1491 397 L1498 396 L1505 395 L1512 395 L1519 394 L1525 394 L1532 393 L1538 391 L1544 390 L1550 388 L1556 386 L1562 384 L1567 381 L1573 380 L1578 378 L1583 377 L1588 376 L1593 376 L1597 376 L1601 377 L1605 377 L1609 378 L1613 378 L1616 380"></path><path class="border-halo" d="M560 43 L561 46 L561 50 L561 54 L560 59 L560 64 L559 69 L559 74 L558 80 L557 86 L556 92 L554 98 L553 105 L552 111 L550 118 L548 125 L546 132 L544 139 L542 146 L540 153 L539 160 L539 168 L541 175 L543 182 L546 189 L550 196 L553 202 L556 209 L558 215 L559 221 L559 227 L558 234 L556 241 L554 247 L552 254 L551 262 L551 269 L551 276 L553 283 L554 290 L556 297 L557 304 L557 310 L557 317 L556 324 L555 331 L554 337 L553 343 L552 349 L552 355 L553 360 L553 365 L554 370 L556 374 L557 378 L558 382 L560 385"></path><path class="border-halo" d="M1090 41 L1089 44 L1088 48 L1088 52 L1088 56 L1088 61 L1088 66 L1089 71 L1090 77 L1091 83 L1092 89 L1093 95 L1094 101 L1095 108 L1097 114 L1098 121 L1100 128 L1102 135 L1104 142 L1105 148 L1105 156 L1105 163 L1104 170 L1103 177 L1102 183 L1101 190 L1102 197 L1103 203 L1105 209 L1106 215 L1108 221 L1109 228 L1109 235 L1107 242 L1105 249 L1100 255 L1096 262 L1091 269 L1088 276 L1086 283 L1086 290 L1088 297 L1090 304 L1093 311 L1095 318 L1097 325 L1098 332 L1098 338 L1097 344 L1096 349 L1094 355 L1093 360 L1092 365 L1091 369 L1091 373 L1090 377 L1090 380"></path><path class="border-halo" d="M520 388 L521 391 L521 395 L521 399 L522 403 L522 408 L522 413 L522 419 L522 424 L522 430 L521 436 L520 443 L519 449 L519 456 L519 463 L520 470 L522 476 L525 483 L528 490 L532 497 L534 504 L536 511 L537 518 L537 525 L535 531 L534 538 L533 545 L532 551 L532 557 L532 563 L533 570 L535 577 L536 583 L538 590 L538 597 L537 605 L535 612 L532 619 L529 626 L526 632 L524 639 L522 646 L521 653 L520 660 L520 666 L520 673 L520 679 L520 685 L520 691 L520 696 L520 701 L520 706 L520 711 L520 715 L520 719 L520 722"></path><path class="border-halo" d="M1130 383 L1129 386 L1129 390 L1129 394 L1129 398 L1128 403 L1128 408 L1127 413 L1126 419 L1126 425 L1125 431 L1125 437 L1125 443 L1126 450 L1128 457 L1129 464 L1131 471 L1132 478 L1132 485 L1130 492 L1128 499 L1124 505 L1121 512 L1117 519 L1114 525 L1111 532 L1110 538 L1110 545 L1111 551 L1112 557 L1114 563 L1115 570 L1116 576 L1116 583 L1116 590 L1116 597 L1116 604 L1116 611 L1117 618 L1118 625 L1119 632 L1121 639 L1123 645 L1125 652 L1127 659 L1128 665 L1129 671 L1130 677 L1130 683 L1131 688 L1131 694 L1131 699 L1131 704 L1131 708 L1131 712 L1131 716 L1130 719"></path>
+<path class="border" d="M40 380 L43 380 L47 380 L50 379 L54 379 L58 378 L63 377 L67 376 L72 376 L77 375 L82 375 L88 374 L94 374 L100 374 L106 374 L113 374 L120 374 L127 374 L134 373 L141 372 L149 371 L157 371 L165 371 L173 372 L182 374 L191 376 L200 377 L205 377 L209 376 L214 376 L220 374 L225 372 L231 370 L237 367 L243 365 L249 363 L255 361 L261 360 L268 360 L274 361 L281 363 L287 366 L294 369 L301 372 L307 375 L314 377 L321 379 L328 380 L335 381 L342 382 L349 383 L357 384 L364 385 L371 386 L378 387 L385 387 L392 387 L399 387 L406 386 L412 384 L419 382 L426 380 L433 379 L439 378 L446 377 L452 377 L458 378 L464 379 L469 381 L475 382 L480 384 L485 385 L490 386 L495 387 L500 388 L504 388 L509 388 L513 388 L516 388 L520 388 L541 379 L547 389 L545 388 L544 393 L548 399 L560 385 L564 384 L567 384 L571 383 L576 383 L580 382 L585 382 L589 381 L594 380 L599 379 L604 378 L610 377 L615 376 L621 375 L627 375 L633 375 L639 375 L645 376 L651 377 L658 378 L665 380 L671 381 L678 383 L684 383 L691 383 L698 382 L705 381 L711 379 L718 377 L725 375 L732 374 L739 373 L746 372 L752 372 L759 373 L766 374 L773 375 L780 376 L787 376 L793 376 L800 376 L806 375 L811 374 L817 373 L823 372 L829 370 L836 369 L842 369 L848 368 L855 369 L862 369 L868 370 L875 371 L882 371 L888 372 L895 372 L902 371 L909 370 L916 369 L923 368 L930 368 L937 367 L944 368 L951 369 L958 371 L964 373 L971 376 L978 378 L984 381 L991 383 L997 384 L1003 385 L1010 385 L1016 385 L1022 384 L1028 383 L1034 382 L1039 381 L1045 381 L1050 380 L1056 379 L1061 379 L1065 379 L1070 379 L1074 379 L1079 379 L1083 379 L1086 380 L1090 380 L1108 383 L1114 379 L1111 382 L1108 386 L1113 386 L1130 383 L1134 382 L1137 382 L1142 382 L1146 383 L1150 383 L1155 384 L1160 385 L1165 386 L1170 387 L1175 388 L1181 388 L1187 388 L1193 388 L1199 388 L1205 388 L1211 388 L1218 388 L1224 389 L1230 390 L1237 391 L1244 393 L1250 394 L1257 394 L1264 394 L1271 394 L1278 393 L1285 392 L1292 391 L1299 390 L1306 390 L1312 390 L1319 391 L1326 392 L1333 394 L1339 395 L1346 395 L1352 395 L1359 394 L1365 393 L1371 390 L1377 388 L1383 385 L1389 383 L1394 381 L1400 380 L1407 380 L1413 381 L1420 383 L1427 385 L1434 389 L1442 392 L1449 395 L1456 397 L1463 398 L1470 399 L1477 399 L1484 398 L1491 397 L1498 396 L1505 395 L1512 395 L1519 394 L1525 394 L1532 393 L1538 391 L1544 390 L1550 388 L1556 386 L1562 384 L1567 381 L1573 380 L1578 378 L1583 377 L1588 376 L1593 376 L1597 376 L1601 377 L1605 377 L1609 378 L1613 378 L1616 380"></path><path class="border" d="M560 43 L561 46 L561 50 L561 54 L560 59 L560 64 L559 69 L559 74 L558 80 L557 86 L556 92 L554 98 L553 105 L552 111 L550 118 L548 125 L546 132 L544 139 L542 146 L540 153 L539 160 L539 168 L541 175 L543 182 L546 189 L550 196 L553 202 L556 209 L558 215 L559 221 L559 227 L558 234 L556 241 L554 247 L552 254 L551 262 L551 269 L551 276 L553 283 L554 290 L556 297 L557 304 L557 310 L557 317 L556 324 L555 331 L554 337 L553 343 L552 349 L552 355 L553 360 L553 365 L554 370 L556 374 L557 378 L558 382 L560 385"></path><path class="border" d="M1090 41 L1089 44 L1088 48 L1088 52 L1088 56 L1088 61 L1088 66 L1089 71 L1090 77 L1091 83 L1092 89 L1093 95 L1094 101 L1095 108 L1097 114 L1098 121 L1100 128 L1102 135 L1104 142 L1105 148 L1105 156 L1105 163 L1104 170 L1103 177 L1102 183 L1101 190 L1102 197 L1103 203 L1105 209 L1106 215 L1108 221 L1109 228 L1109 235 L1107 242 L1105 249 L1100 255 L1096 262 L1091 269 L1088 276 L1086 283 L1086 290 L1088 297 L1090 304 L1093 311 L1095 318 L1097 325 L1098 332 L1098 338 L1097 344 L1096 349 L1094 355 L1093 360 L1092 365 L1091 369 L1091 373 L1090 377 L1090 380"></path><path class="border" d="M520 388 L521 391 L521 395 L521 399 L522 403 L522 408 L522 413 L522 419 L522 424 L522 430 L521 436 L520 443 L519 449 L519 456 L519 463 L520 470 L522 476 L525 483 L528 490 L532 497 L534 504 L536 511 L537 518 L537 525 L535 531 L534 538 L533 545 L532 551 L532 557 L532 563 L533 570 L535 577 L536 583 L538 590 L538 597 L537 605 L535 612 L532 619 L529 626 L526 632 L524 639 L522 646 L521 653 L520 660 L520 666 L520 673 L520 679 L520 685 L520 691 L520 696 L520 701 L520 706 L520 711 L520 715 L520 719 L520 722"></path><path class="border" d="M1130 383 L1129 386 L1129 390 L1129 394 L1129 398 L1128 403 L1128 408 L1127 413 L1126 419 L1126 425 L1125 431 L1125 437 L1125 443 L1126 450 L1128 457 L1129 464 L1131 471 L1132 478 L1132 485 L1130 492 L1128 499 L1124 505 L1121 512 L1117 519 L1114 525 L1111 532 L1110 538 L1110 545 L1111 551 L1112 557 L1114 563 L1115 570 L1116 576 L1116 583 L1116 590 L1116 597 L1116 604 L1116 611 L1117 618 L1118 625 L1119 632 L1121 639 L1123 645 L1125 652 L1127 659 L1128 665 L1129 671 L1130 677 L1130 683 L1131 688 L1131 694 L1131 699 L1131 704 L1131 708 L1131 712 L1131 716 L1130 719"></path>
+<path class="coast" d="M40 380 L40 374 L39 369 L38 363 L38 357 L39 351 L40 345 L41 339 L41 332 L41 326 L42 320 L43 313 L45 307 L46 301 L47 294 L48 288 L49 281 L53 275 L56 269 L59 263 L58 257 L55 250 L53 244 L52 237 L53 232 L55 226 L57 221 L57 215 L58 208 L58 201 L61 195 L64 188 L64 182 L63 175 L61 167 L62 161 L65 155 L69 149 L72 144 L72 137 L71 130 L70 123 L70 116 L73 111 L78 106 L83 102 L87 98 L91 94 L97 90 L102 88 L109 88 L115 88 L121 88 L126 85 L129 80 L134 76 L139 72 L145 72 L151 73 L158 74 L164 73 L169 70 L175 66 L182 64 L188 64 L195 64 L202 63 L209 61 L216 60 L223 62 L231 65 L236 65 L241 63 L246 58 L252 52 L258 48 L264 47 L270 48 L276 50 L283 50 L289 50 L296 49 L302 50 L309 53 L315 55 L321 56 L328 55 L335 55 L341 58 L347 63 L353 67 L360 68 L366 67 L373 64 L379 62 L386 63 L392 65 L397 67 L403 68 L409 68 L415 69 L420 70 L427 72 L435 73 L442 72 L448 69 L454 66 L460 64 L467 63 L473 63 L479 63 L485 60 L490 56 L496 53 L501 51 L507 49 L513 48 L518 47 L524 46 L530 45 L536 44 L542 44 L548 44 L554 44 L560 43 L566 41 L572 42 L578 42 L584 41 L590 39 L596 37 L602 37 L609 39 L615 39 L621 38 L627 37 L633 38 L639 39 L645 39 L651 41 L657 44 L663 46 L669 45 L676 39 L682 35 L688 33 L694 34 L700 35 L706 36 L712 37 L718 39 L724 40 L730 40 L735 41 L740 44 L744 49 L749 52 L756 51 L763 49 L769 48 L774 51 L779 56 L784 61 L789 67 L794 73 L800 77 L808 76 L816 74 L823 76 L831 79 L840 75 L845 72 L850 69 L855 69 L860 69 L866 69 L871 69 L877 72 L883 73 L889 72 L894 65 L900 59 L906 56 L912 57 L919 57 L925 56 L931 56 L938 57 L945 57 L952 57 L959 59 L966 62 L973 63 L979 59 L985 53 L992 51 L998 51 L1005 52 L1012 52 L1019 52 L1025 52 L1031 50 L1037 47 L1043 45 L1050 45 L1056 44 L1062 42 L1067 40 L1073 38 L1079 39 L1084 39 L1090 41 L1097 41 L1104 40 L1111 40 L1117 40 L1124 42 L1130 44 L1136 46 L1143 47 L1149 47 L1155 48 L1161 49 L1167 51 L1173 52 L1179 53 L1185 51 L1191 50 L1197 50 L1203 51 L1208 54 L1214 57 L1220 58 L1226 58 L1232 57 L1238 56 L1244 56 L1250 58 L1255 60 L1261 61 L1268 61 L1274 59 L1280 58 L1286 58 L1292 59 L1298 60 L1304 59 L1310 55 L1316 51 L1322 48 L1329 49 L1336 52 L1343 55 L1350 56 L1356 55 L1362 53 L1369 52 L1376 53 L1383 54 L1389 54 L1396 52 L1402 49 L1408 47 L1414 47 L1421 49 L1427 50 L1433 49 L1438 46 L1444 42 L1449 39 L1455 38 L1460 40 L1465 43 L1470 45 L1475 47 L1479 47 L1487 45 L1495 45 L1502 47 L1509 48 L1516 48 L1523 46 L1531 44 L1538 44 L1543 47 L1548 52 L1552 57 L1557 60 L1563 62 L1569 64 L1575 66 L1580 70 L1582 76 L1584 83 L1586 89 L1588 94 L1592 98 L1595 102 L1597 107 L1599 113 L1599 119 L1600 125 L1603 131 L1607 136 L1612 142 L1614 148 L1614 155 L1611 162 L1609 169 L1610 176 L1612 182 L1615 189 L1615 196 L1615 202 L1614 209 L1615 216 L1618 222 L1621 228 L1622 234 L1622 240 L1621 246 L1621 252 L1623 258 L1625 264 L1628 270 L1629 276 L1627 283 L1625 289 L1622 295 L1621 301 L1621 307 L1622 313 L1621 320 L1620 326 L1619 332 L1618 338 L1618 344 L1619 350 L1619 356 L1618 362 L1617 368 L1616 374 L1616 380 L1617 386 L1617 393 L1618 399 L1618 405 L1618 411 L1618 417 L1617 423 L1617 429 L1618 435 L1619 441 L1619 447 L1619 453 L1620 459 L1621 465 L1623 471 L1624 477 L1624 483 L1622 489 L1620 495 L1617 501 L1615 507 L1615 513 L1615 519 L1615 525 L1614 531 L1613 537 L1613 544 L1614 551 L1615 557 L1615 564 L1614 571 L1614 577 L1614 584 L1616 591 L1618 598 L1617 605 L1614 611 L1609 617 L1605 622 L1603 628 L1602 634 L1601 639 L1599 645 L1597 650 L1594 655 L1593 661 L1591 667 L1589 673 L1586 678 L1582 681 L1578 684 L1573 687 L1568 689 L1564 692 L1560 696 L1556 700 L1552 703 L1546 704 L1539 704 L1531 702 L1524 702 L1517 704 L1509 707 L1500 709 L1490 713 L1480 720 L1476 722 L1472 723 L1467 723 L1463 722 L1458 720 L1453 718 L1447 718 L1442 719 L1437 721 L1431 722 L1426 723 L1420 722 L1414 722 L1408 722 L1402 723 L1395 725 L1389 726 L1382 726 L1376 727 L1369 728 L1363 731 L1356 733 L1349 733 L1342 729 L1335 725 L1328 721 L1321 720 L1315 720 L1308 720 L1301 719 L1294 719 L1287 719 L1280 720 L1273 721 L1266 720 L1259 719 L1252 718 L1245 719 L1239 720 L1232 721 L1225 720 L1219 718 L1212 716 L1206 715 L1200 716 L1194 716 L1187 717 L1182 718 L1176 718 L1170 719 L1164 720 L1159 721 L1154 721 L1149 721 L1144 721 L1139 720 L1134 720 L1130 719 L1120 720 L1111 721 L1103 721 L1095 720 L1087 722 L1080 725 L1074 724 L1067 720 L1061 717 L1055 716 L1049 717 L1044 718 L1039 719 L1035 720 L1030 721 L1025 723 L1021 726 L1016 728 L1012 729 L1007 728 L1002 726 L997 726 L991 727 L986 731 L980 732 L974 730 L968 726 L963 723 L958 722 L953 722 L947 723 L942 722 L937 722 L931 723 L925 725 L919 726 L914 725 L910 720 L906 713 L902 707 L896 705 L890 705 L884 704 L878 699 L871 695 L864 694 L856 695 L848 694 L839 694 L830 701 L825 703 L821 703 L816 700 L811 695 L805 691 L800 691 L794 693 L789 696 L783 698 L778 699 L772 702 L766 706 L760 709 L754 709 L748 708 L741 708 L735 712 L729 715 L722 714 L715 709 L708 703 L701 702 L695 704 L688 705 L681 706 L675 708 L668 712 L662 714 L655 711 L647 707 L641 706 L634 709 L628 711 L621 711 L614 709 L607 709 L601 711 L595 714 L589 715 L582 717 L576 720 L571 724 L565 725 L559 724 L553 721 L547 720 L541 721 L536 722 L530 722 L525 722 L520 722 L512 724 L505 724 L498 724 L491 725 L484 725 L477 724 L470 724 L463 725 L457 727 L451 729 L445 730 L438 728 L432 726 L426 724 L420 724 L415 724 L409 725 L403 724 L398 722 L392 720 L387 719 L381 719 L376 720 L370 720 L365 720 L359 719 L354 718 L348 719 L343 722 L337 727 L331 731 L325 732 L320 730 L314 727 L307 725 L301 725 L294 726 L287 727 L281 725 L274 724 L268 724 L261 726 L254 729 L247 729 L241 726 L235 723 L228 723 L221 725 L215 728 L208 728 L202 724 L197 718 L192 713 L186 710 L181 708 L175 706 L170 704 L166 701 L161 698 L156 697 L151 698 L146 700 L141 701 L133 700 L127 695 L122 690 L116 687 L109 687 L102 687 L97 684 L93 680 L91 674 L88 669 L85 665 L80 661 L76 657 L72 652 L70 646 L67 641 L63 637 L57 633 L50 630 L45 625 L44 619 L45 612 L47 605 L48 598 L47 592 L45 585 L45 579 L47 572 L49 565 L49 558 L48 551 L47 545 L47 538 L49 531 L50 525 L48 519 L44 513 L41 507 L40 501 L41 495 L43 489 L45 483 L45 477 L44 471 L44 465 L43 460 L44 454 L43 448 L42 443 L40 437 L38 431 L37 425 L37 419 L38 413 L38 406 L38 400 L37 393 L38 387 L40 380 Z"></path>
+<a class="spec" href="https://www.esri.com/content/dam/esrisites/sitecore-archive/Files/Pdfs/library/whitepapers/pdfs/shapefile.pdf" target="_blank" rel="noopener noreferrer" aria-label="Shapefile specification"><g class="label"><text class="name" x="300" y="128">SHAPEFILE</text><text class="ext" x="300" y="186">.shp</text><text class="desc" x="300" y="232">The old standard: four or more</text><text class="desc" x="300" y="270">files (.shp, .shx, .dbf, .prj)</text><text class="desc" x="300" y="308">and names cut to 10 characters.</text></g></a><a class="spec" href="https://www.geopackage.org/" target="_blank" rel="noopener noreferrer" aria-label="GeoPackage specification"><g class="label"><text class="name" x="825" y="128">GEOPACKAGE</text><text class="ext" x="825" y="186">.gpkg</text><text class="desc" x="825" y="232">One SQLite file with many layers</text><text class="desc" x="825" y="270">and no limits on names or size:</text><text class="desc" x="825" y="308">a good default for saving.</text></g></a><a class="spec" href="https://datatracker.ietf.org/doc/html/rfc7946" target="_blank" rel="noopener noreferrer" aria-label="GeoJSON specification"><g class="label"><text class="name" x="1355" y="128">GEOJSON</text><text class="ext" x="1355" y="186">.geojson</text><text class="desc" x="1355" y="232">Plain text for the web, with</text><text class="desc" x="1355" y="270">longitude and latitude on</text><text class="desc" x="1355" y="308">WGS 84 by its standard.</text></g></a><a class="spec" href="https://www.ogc.org/standards/kml/" target="_blank" rel="noopener noreferrer" aria-label="KML specification"><g class="label"><text class="name" x="280" y="462">KML</text><text class="ext" x="280" y="520">.kml</text><text class="desc" x="280" y="566">XML from Google Earth and</text><text class="desc" x="280" y="604">Google My Maps, with a</text><text class="desc" x="280" y="642">style for each feature.</text></g></a><a class="spec" href="https://geoparquet.org/" target="_blank" rel="noopener noreferrer" aria-label="GeoParquet specification"><g class="label"><text class="name" x="825" y="462">GEOPARQUET</text><text class="ext" x="825" y="520">.parquet</text><text class="desc" x="825" y="566">Columnar and compressed: fast for</text><text class="desc" x="825" y="604">millions of features. Read with</text><text class="desc" x="825" y="642"><tspan class="code">sfarrow::st_read_parquet()</tspan></text></g></a><a class="spec" href="https://datatracker.ietf.org/doc/html/rfc4180" target="_blank" rel="noopener noreferrer" aria-label="Coordinates in a table specification"><g class="label"><text class="name" x="1373" y="462">COORDINATES IN A TABLE</text><text class="ext" x="1373" y="520">.csv</text><text class="desc" x="1373" y="566">Longitude and latitude in</text><text class="desc" x="1373" y="604">ordinary columns, made into</text><text class="desc" x="1373" y="642">points with <tspan class="code">st_as_sf()</tspan></text></g></a>
+</svg>
+```
+
+## Where to get boundaries for India {#boundaries}
+
+::::::::::::::: pkg-grid
+:::: pkg-card
+```{=html}
+<img class="pkg-map" src="images/boundary-soi.svg" alt="India&#x27;s official outline from the Survey of India">
+```
+
+**[Survey of India](https://surveyofindia.gov.in/){target="_blank" rel="noopener noreferrer"}** [The official maps of India, including its international boundary]{.pkg-desc} [Shown: India’s outline, used in this talk]{.pkg-shown}
+::::
+
+:::: pkg-card
+```{=html}
+<img class="pkg-map" src="images/boundary-census.svg" alt="India&#x27;s 640 Census 2011 districts drawn as thin outlines">
+```
+
+**[Census of India](https://github.com/datameet/maps){target="_blank" rel="noopener noreferrer"}** [District, sub-district and village maps with census codes, digitised by **DataMeet**]{.pkg-desc} [Shown: 640 districts, 2011]{.pkg-shown}
+::::
+
+:::: pkg-card
+```{=html}
+<img class="pkg-map" src="images/boundary-geodata.svg" alt="India&#x27;s 543 Lok Sabha constituencies, coloured by zone">
+```
+
+**[India Geodata](https://github.com/yashveeeeeeer/india-geodata){target="_blank" rel="noopener noreferrer"}** [Lok Sabha and assembly constituencies, with their sources and licences]{.pkg-desc} [Shown: 543 Lok Sabha seats, by zone]{.pkg-shown}
+::::
+
+:::: pkg-card
+```{=html}
+<img class="pkg-map" src="images/boundary-shrug.svg" alt="The 179 sub-districts of Karnataka">
+```
+
+**[SHRUG](https://www.devdatalab.org/shrug){target="_blank" rel="noopener noreferrer"}** [Sub-district, village and town boundaries, linked across censuses]{.pkg-desc} [Shown: Karnataka’s 179 sub-districts]{.pkg-shown}
+::::
+
+:::: pkg-card
+```{=html}
+<img class="pkg-map" src="images/boundary-osm.svg" alt="Roads in central New Delhi from OpenStreetMap, with the circle of Connaught Place and the hexagon around India Gate">
+```
+
+**[osmdata](https://docs.ropensci.org/osmdata/){target="_blank" rel="noopener noreferrer"}** [Roads, rivers, buildings and other features from OpenStreetMap]{.pkg-desc} [Shown: Roads in central New Delhi]{.pkg-shown}
+::::
+
+:::: pkg-card
+```{=html}
+<img class="pkg-map" src="images/boundary-naturalearth.svg" alt="Coastlines and rivers of South Asia from Natural Earth, with no borders">
+```
+
+**[rnaturalearth](https://docs.ropensci.org/rnaturalearth/){target="_blank" rel="noopener noreferrer"}, [geodata](https://github.com/rspatial/geodata){target="_blank" rel="noopener noreferrer"}** [Global coastlines, rivers and borders; the borders are not India’s official ones]{.pkg-desc} [Shown: Coastlines and rivers only]{.pkg-shown}
+::::
+:::::::::::::::
+
+::: insight
+**Boundaries are political.** Global datasets such as Natural Earth and GADM do not show India’s borders as India’s official maps do. For work in India, start from the Survey of India’s outline.
+:::
+
+## sf R package for simple features {#sf-package}
+
+```{=html}
+<img class="corner-logo" src="images/sf-logo.png" alt="The sf hex sticker">
+```
+
+:::::::: sfpkg-layout
+::::: sfpkg-text
+- **Simple features** is an [open standard (ISO 19125)](https://www.ogc.org/standards/sfa/){target="_blank" rel="noopener noreferrer"} for points, lines and polygons with attributes, also used by PostGIS and QGIS.
+- **sf** (Pebesma, 2018) implements it in R.
+- It replaced the older sp, rgdal and rgeos packages; rgdal and rgeos were retired in 2023.
+
+```{r}
+#| echo: true
+#| eval: false
+install.packages("sf")
+library(sf)
+```
+
+```{r}
+v <- sf::sf_extSoftVersion()
+cat(sprintf("Linking to GEOS %s, GDAL %s,\nPROJ %s; sf_use_s2() is %s\n",
+            v[["GEOS"]], v[["GDAL"]], v[["PROJ"]], sf::sf_use_s2()))
+```
+:::::
+
+:::: sf-stack
+[sf is built on four system libraries]{.eyebrow .stack-label}
+
+```{=html}
+<svg class="sf-system" viewbox="0 0 946 560" role="img" aria-labelledby="sf-system-title">
+<title id="sf-system-title">The sf R package sits on four system libraries. read_sf() and write_sf() call GDAL, which reads and writes files. st_crs() and st_transform() call PROJ, for coordinate reference systems. st_union() and st_buffer() call GEOS, for geometry on a flat plane. st_area() and st_distance() call s2, for geometry on the sphere when data are in longitude and latitude.</title>
+<defs><filter id="sfs-shadow" x="-10%" y="-10%" width="120%" height="140%"><fedropshadow dx="0" dy="10" stddeviation="12" flood-color="#203c34" flood-opacity="0.16"></fedropshadow></filter><marker id="sfs-arrow" viewbox="0 0 12 12" refx="10" refy="6" markerwidth="12" markerheight="12" markerunits="userSpaceOnUse" orient="auto"><path d="M1 1 L11 6 L1 11 Z" class="arrowhead"></path></marker></defs>
+<rect class="group" x="1.5" y="240" width="943" height="312" rx="26"></rect>
+<text class="layer" x="473.0" y="522" text-anchor="middle">SYSTEM LIBRARIES · C AND C++</text>
+<rect class="pkg" x="0" y="0" width="946" height="196" rx="24" filter="url(#sfs-shadow)"></rect>
+<text class="pkg-name" x="30" y="58">sf</text>
+<text class="pkg-layer" x="916" y="52" text-anchor="end">R PACKAGE</text>
+<rect class="port" x="28.5" y="84" width="196" height="40" rx="10"></rect>
+<text class="fn" x="126.5" y="111" text-anchor="middle">read_sf()</text>
+<rect class="port" x="28.5" y="134" width="196" height="40" rx="10"></rect>
+<text class="fn" x="126.5" y="161" text-anchor="middle">write_sf()</text>
+<line class="wire" x1="126.5" y1="196" x2="126.5" y2="269" marker-end="url(#sfs-arrow)"></line>
+<circle class="socket" cx="126.5" cy="196" r="7"></circle>
+<rect class="lib-box" x="20.0" y="272" width="213.0" height="196" rx="18" filter="url(#sfs-shadow)"></rect>
+<path class="cap" d="M20.0 290 A18 18 0 0 1 38.0 272 H215.0 A18 18 0 0 1 233.0 290"></path>
+<text class="lib-name" x="42.0" y="330">GDAL</text>
+<text class="lib-role" x="42.0" y="372">Reads and</text>
+<text class="lib-role" x="42.0" y="402">writes files</text>
+<rect class="port" x="259.5" y="84" width="196" height="40" rx="10"></rect>
+<text class="fn" x="357.5" y="111" text-anchor="middle">st_crs()</text>
+<rect class="port" x="259.5" y="134" width="196" height="40" rx="10"></rect>
+<text class="fn" x="357.5" y="161" text-anchor="middle">st_transform()</text>
+<line class="wire" x1="357.5" y1="196" x2="357.5" y2="269" marker-end="url(#sfs-arrow)"></line>
+<circle class="socket" cx="357.5" cy="196" r="7"></circle>
+<rect class="lib-box" x="251.0" y="272" width="213.0" height="196" rx="18" filter="url(#sfs-shadow)"></rect>
+<path class="cap" d="M251.0 290 A18 18 0 0 1 269.0 272 H446.0 A18 18 0 0 1 464.0 290"></path>
+<text class="lib-name" x="273.0" y="330">PROJ</text>
+<text class="lib-role" x="273.0" y="372">Coordinate</text>
+<text class="lib-role" x="273.0" y="402">reference</text>
+<text class="lib-role" x="273.0" y="432">systems</text>
+<rect class="port" x="490.5" y="84" width="196" height="40" rx="10"></rect>
+<text class="fn" x="588.5" y="111" text-anchor="middle">st_union()</text>
+<rect class="port" x="490.5" y="134" width="196" height="40" rx="10"></rect>
+<text class="fn" x="588.5" y="161" text-anchor="middle">st_buffer()</text>
+<line class="wire" x1="588.5" y1="196" x2="588.5" y2="269" marker-end="url(#sfs-arrow)"></line>
+<circle class="socket" cx="588.5" cy="196" r="7"></circle>
+<rect class="lib-box" x="482.0" y="272" width="213.0" height="196" rx="18" filter="url(#sfs-shadow)"></rect>
+<path class="cap" d="M482.0 290 A18 18 0 0 1 500.0 272 H677.0 A18 18 0 0 1 695.0 290"></path>
+<text class="lib-name" x="504.0" y="330">GEOS</text>
+<text class="lib-role" x="504.0" y="372">Geometry on</text>
+<text class="lib-role" x="504.0" y="402">a flat plane</text>
+<rect class="port" x="721.5" y="84" width="196" height="40" rx="10"></rect>
+<text class="fn" x="819.5" y="111" text-anchor="middle">st_area()</text>
+<rect class="port" x="721.5" y="134" width="196" height="40" rx="10"></rect>
+<text class="fn" x="819.5" y="161" text-anchor="middle">st_distance()</text>
+<line class="wire" x1="819.5" y1="196" x2="819.5" y2="269" marker-end="url(#sfs-arrow)"></line>
+<circle class="socket" cx="819.5" cy="196" r="7"></circle>
+<rect class="lib-box" x="713.0" y="272" width="213.0" height="196" rx="18" filter="url(#sfs-shadow)"></rect>
+<path class="cap" d="M713.0 290 A18 18 0 0 1 731.0 272 H908.0 A18 18 0 0 1 926.0 290"></path>
+<text class="lib-name" x="735.0" y="330">s2</text>
+<text class="lib-role" x="735.0" y="372">Geometry on</text>
+<text class="lib-role" x="735.0" y="402">the sphere, for</text>
+<text class="lib-role" x="735.0" y="432">lon/lat data</text>
+</svg>
+```
+::::
+::::::::
+
+::: slide-footnote
+Pebesma, E. (2018). Simple features for R: standardized support for spatial vector data. *The R Journal*, 10(1), 439–446. [doi:10.32614/RJ-2018-009](https://doi.org/10.32614/RJ-2018-009){target="_blank" rel="noopener noreferrer"}
+:::
+
+## sf: a data frame with a geometry column {#sf .output-before-all}
+
+:::::::::::: columns
+:::::: {.column style="width:62%;"}
+```{r}
+#| echo: true
+#| code-line-numbers: "1|2-3|4|"
+#| output-location: fragment
+library(sf)
+india <- read_sf("data/india-outline.gpkg")
+districts <- read_sf("data/india-districts.gpkg")
+districts
+```
+
+::: file-source
+**Source:** `india-outline.gpkg` from [DataMeet maps](https://github.com/datameet/maps/blob/master/Country/india-soi.geojson){target="_blank" rel="noopener noreferrer"} (`india-soi.geojson`); `india-districts.gpkg` from [DataMeet maps](https://github.com/datameet/maps/tree/master/Survey-of-India-Index-Maps/Boundaries){target="_blank" rel="noopener noreferrer"} (`India-Districts-2011Census.shp`).
+:::
+::::::
+
+::::::: {.column .anno-column style="width:38%;"}
+::: {.anno .fragment data-link="header"}
+**The header** gives the geometry type, the bounding box and the coordinate reference system (CRS).
+:::
+
+::: {.anno .fragment data-link="attributes"}
+**Attributes are ordinary columns**: here, the census code and the district’s name.
+:::
+
+::: {.anno .fragment data-link="geom"}
+**`geom` is a list column** of shapes, carried along by every data frame operation.
+:::
+
+::: {.anno .fragment data-link="rows"}
+**Each row is a feature**: here, one of the 640 districts of the 2011 Census.
+:::
+:::::::
+::::::::::::
+
+```{=html}
+<script>
+/* Connect each annotation on the sf slide to the part of the printout it
+   describes. Positions come from the rendered text, so they follow the font. */
+(function () {
+  const NS = "http://www.w3.org/2000/svg";
+
+  function el(name, attrs, parent) {
+    const e = document.createElementNS(NS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    parent.appendChild(e);
+    return e;
+  }
+
+  function draw() {
+    const slide = document.getElementById("sf");
+    if (!slide) return;
+    const code = slide.querySelector(".cell-output pre code");
+    const annos = slide.querySelectorAll(".anno[data-link]");
+    if (!code || !annos.length) return;
+    const box = slide.getBoundingClientRect();
+    if (!box.width) return;                       // slide not laid out yet
+    const scale = box.width / slide.offsetWidth;
+    const toSlide = (r) => ({
+      left: (r.left - box.left) / scale, right: (r.right - box.left) / scale,
+      top: (r.top - box.top) / scale, bottom: (r.bottom - box.top) / scale
+    });
+
+    // Map text offsets in the printout to text nodes.
+    const nodes = [];
+    let text = "";
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      nodes.push([n, text.length]);
+      text += n.data;
+    }
+    const locate = (off) => {
+      for (let k = nodes.length - 1; k >= 0; k--) {
+        if (nodes[k][1] <= off) return [nodes[k][0], off - nodes[k][1]];
+      }
+    };
+    const rectOf = (start, end) => {
+      const range = document.createRange();
+      range.setStart(...locate(start));
+      range.setEnd(...locate(end));
+      const rs = Array.from(range.getClientRects()).filter((q) => q.width > 0);
+      return rs.map(toSlide).reduce(union);
+    };
+    const union = (a, b) => ({
+      left: Math.min(a.left, b.left), right: Math.max(a.right, b.right),
+      top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom)
+    });
+
+    // Lines of the printout, with their offsets.
+    const lines = [];
+    let off = 0;
+    for (const line of text.split("\n")) {
+      lines.push({ line, start: off });
+      off += line.length + 1;
+    }
+    const lineRect = (i) => {
+      const { line, start } = lines[i];
+      const a = line.length - line.trimStart().length;
+      return rectOf(start + a, start + line.trimEnd().length);
+    };
+    const spanRect = (i, from, to) => rectOf(lines[i].start + from, lines[i].start + to);
+
+    const crsLine = lines.findIndex((l) => /^(Geodetic|Projected) CRS/.test(l.line));
+    const colLine = lines.findIndex((l) => l.line.includes("district_code"));
+    const typeLine = colLine + 1;
+    const rowLines = lines.map((l, i) => (/^\s*\d+ /.test(l.line) ? i : -1)).filter((i) => i >= 0);
+    if (crsLine < 0 || colLine < 0 || !rowLines.length) return;
+
+    let header = lineRect(0);
+    for (let i = 1; i <= crsLine; i++) header = union(header, lineRect(i));
+    let rows = lineRect(rowLines[0]);
+    for (const i of rowLines) rows = union(rows, lineRect(i));
+    const cols = lines[colLine].line, types = lines[typeLine].line;
+    const attrEnd = cols.indexOf(" district", cols.indexOf("district_code")) + " district".length;
+    const attributes = union(spanRect(colLine, cols.indexOf("district_code"), attrEnd),
+                             spanRect(typeLine, types.search(/\S/), types.indexOf("<chr>") + 5));
+    const geom = union(spanRect(colLine, cols.lastIndexOf("geom"), cols.lastIndexOf("geom") + 4),
+                       spanRect(typeLine, types.indexOf("<MULTIPOLYGON"), types.trimEnd().length));
+    const channel = (lineRect(colLine - 1).top + lineRect(colLine - 1).bottom) / 2;
+
+    const pad = (r, x, y) => ({ left: r.left - x, right: r.right + x, top: r.top - y, bottom: r.bottom + y });
+    const targets = {
+      header: { kind: "bracket", r: pad(header, 0, 2) },
+      attributes: { kind: "box", r: pad(attributes, 8, 3) },
+      geom: { kind: "box", r: pad(geom, 8, 3) },
+      rows: { kind: "bracket", r: pad(rows, 0, 2) }
+    };
+    const bend = Math.max(...Object.values(targets).map((t) => t.r.right)) + 40;
+
+    annos.forEach((anno) => {
+      const t = targets[anno.dataset.link];
+      anno.querySelectorAll("svg.anno-link").forEach((old) => old.remove());
+      if (!t) return;
+      const a = toSlide(anno.getBoundingClientRect());
+      const svg = el("svg", { class: "anno-link", width: slide.offsetWidth, height: slide.offsetHeight,
+                              "aria-hidden": "true" }, anno);
+      svg.style.left = -(a.left + anno.clientLeft) + "px";
+      svg.style.top = -(a.top + anno.clientTop) + "px";
+
+      const r = t.r;
+      let d, sx, sy;
+      if (t.kind === "bracket") {
+        const x = r.right + 16;
+        el("path", { class: "bracket", d: `M${x - 9} ${r.top} H${x} V${r.bottom} H${x - 9}` }, svg);
+        sx = x; sy = (r.top + r.bottom) / 2;
+        d = `M${sx} ${sy} H${bend}`;
+      } else {
+        el("rect", { class: "target", x: r.left, y: r.top, width: r.right - r.left,
+                     height: r.bottom - r.top, rx: 8 }, svg);
+        if (anno.dataset.link === "attributes") {
+          // Leave from the top edge and run along the free line above.
+          sx = r.right - 18; sy = r.top;
+          d = `M${sx} ${sy} V${channel + 10} Q${sx} ${channel} ${sx + 10} ${channel} H${bend}`;
+          sy = channel;
+        } else {
+          sx = r.right; sy = (r.top + r.bottom) / 2;
+          d = `M${sx} ${sy} H${bend}`;
+        }
+      }
+      const ex = a.left, ey = (a.top + a.bottom) / 2;
+      const mid = (bend + ex) / 2;
+      d += ` C${mid} ${sy} ${mid} ${ey} ${ex} ${ey}`;
+      el("path", { class: "link", d }, svg);
+      el("circle", { class: "dot", cx: ex, cy: ey, r: 6 }, svg);
+    });
+  }
+
+  function hook() {
+    const R = window.Reveal;
+    if (!R) return;
+    const run = () => requestAnimationFrame(draw);
+    if (R.isReady()) run(); else R.on("ready", run);
+    R.on("slidechanged", run);
+    R.on("resize", run);
+    if (document.fonts) document.fonts.ready.then(run);
+  }
+  if (document.readyState === "complete") hook(); else window.addEventListener("load", hook);
+})();
+</script>
+```
+
+## Join collected data to boundaries {#join-idea}
+
+:::::::::: join-flow
+:::: join-panel
+[Boundaries]{.eyebrow}
+
+```{r}
+#| label: sikkim-data
+sikkim_counts <- read.csv("data/census-2011-districts.csv") |>
+  filter(district_code %in% 241:244) |>
+  select(district_code, district_name, girls, boys)
+sikkim <- districts |>
+  filter(district_code %in% 241:244) |>
+  st_transform(india_albers) |>
+  left_join(sikkim_counts, join_by(district_code)) |>
+  mutate(csr = round(1000 * girls / boys))
+sikkim_map <- function(fill_layer, label, colour = ink) {
+  ggplot(sikkim) +
+    fill_layer +
+    geom_sf_text(aes(label = {{ label }}), size = 13 / .pt, fontface = "bold",
+                 colour = colour, family = "sans") +
+    coord_sf(datum = NA, expand = FALSE)
+}
+```
+
+```{r}
+#| fig-width: 3.6
+#| fig-height: 4.2
+#| fig-alt: "The four districts of Sikkim as outlines, each labelled with its census code: 241 North, 242 West, 243 South and 244 East"
+sikkim_map(geom_sf(fill = "#ffffff", colour = ink, linewidth = 0.6), district_code,
+           colour = "#806423")
+```
+
+[Shapes, each with a code]{.join-cap}
+::::
+
+::: join-op
+\+
+:::
+
+::: join-panel
+[Collected data]{.eyebrow}
+
+| district_code | district_name  |  girls |   boys |
+|--------------:|:---------------|-------:|-------:|
+|           241 | North District |  2,252 |  2,425 |
+|           242 | West District  |  7,710 |  7,996 |
+|           243 | South District |  7,681 |  8,063 |
+|           244 | East District  | 13,707 | 14,277 |
+
+[Children aged 0–6 in 2011, with the same code]{.join-cap}
+:::
+
+::: join-op
+=
+:::
+
+:::: join-panel
+[Joined]{.eyebrow}
+
+```{r}
+#| fig-width: 3.6
+#| fig-height: 4.2
+#| fig-alt: "The four districts of Sikkim filled by the child sex ratio and labelled with it: North 929, West 964, South 953 and East 960 girls per 1,000 boys"
+sikkim_map(list(geom_sf(aes(fill = csr), colour = "white", linewidth = 0.6),
+                scale_fill_distiller(palette = "YlOrRd", limits = c(770, 1040),
+                                     guide = "none")), csr)
+```
+
+[Girls per 1,000 boys, on the shapes]{.join-cap}
+::::
+::::::::::
+
+## Joining tables with dplyr {#join-demo}
+
+::::::: build
+:::: build-code
+```{r}
+#| echo: true
+#| code-line-numbers: "1-4|5-7|9|11|"
+#| output: false
+library(dplyr)
+places <- tibble(code = c(74, 75, 76),
+                 district = c("Karnal", "Panipat",
+                              "Sonipat"))
+people <- tibble(code = c(75, 76, 77),
+                 population = c(1205437, 1450001,
+                                1334152))
+
+left_join(places, people, join_by(code))
+
+anti_join(places, people, by = "code")
+```
+::::
+
+:::: build-plot
+```{r}
+#| results: asis
+both <- intersect(places$code, people$code)
+plots_at_steps(
+  list(demo_table(places, "places", "The districts, each with a code", both),
+       demo_table(people, "people", "Populations, each with a code", both),
+       demo_table(left_join(places, people, join_by(code)), "left_join()",
+                  "Keeps <strong>every row of <code>places</code></strong>. Karnal has no match, so <code>NA</code>.", both),
+       demo_table(anti_join(places, people, by = "code"), "anti_join()",
+                  "Keeps <strong>only the rows without a match</strong>: Karnal.", both)),
+  steps = 1:4, class = "step-row demo-tables"
+)
+```
+::::
+:::::::
+
+## Joining requires a shared key {#join}
+
+::::::::::::: columns
+:::::: {.column style="width:56%;"}
+```{r}
+#| echo: true
+#| code-line-numbers: "1|2|3|5-8|"
+#| output-location: fragment
+census <- read.csv("data/census-2011-districts.csv")
+districts_census <- districts |>
+  left_join(census, join_by(district_code))
+
+districts_census |>
+  st_drop_geometry() |>
+  anti_join(census, join_by(district == district_name)) |>
+  select(district, district_name)
+```
+
+::: file-source
+**Source:** `census-2011-districts.csv` from [indiaset/census-2011](https://huggingface.co/datasets/indiaset/census-2011/blob/main/census_2011_districts_final.parquet){target="_blank" rel="noopener noreferrer"} on Hugging Face, which tidies the Census of India 2011 Primary Census Abstract.
+:::
+::::::
+
+:::::::: {.column .anno-column style="width:44%;"}
+::: {.anno data-step="1" lines="1"}
+**The census table** has the counts for each district: children aged 0–6 by sex, and literacy, from the 2011 Census.
+:::
+
+::: {.anno data-step="2" lines="2"}
+**Put the sf object first** in the join, so the result is still sf.
+:::
+
+::: {.anno data-step="3" lines="3"}
+**The census codes match for all 640 districts.** Join by code, and keep the names for labels.
+:::
+
+::: {.anno output="1"}
+**By name, 24 districts have no match**, because they are spelled differently: Bauda and Baudh, Garhchiroli and Gadchiroli. Four more match the wrong place: Sikkim’s North, South, East and West match Delhi’s.
+:::
+
+::: {.join-check .fragment}
+[]{.fa-solid .fa-triangle-exclamation aria-hidden="true"}
+
+**Always check that the join worked.** Joined by name, these 640 districts become 652 rows, 24 of them without data, and R gives no error.
+:::
+::::::::
+:::::::::::::
+
+## From a table of coordinates to sf {#st-as-sf .output-before-all}
+
+::::::::::::: columns
+:::::::: {.column style="width:58%;"}
+```{r}
+#| echo: true
+#| code-line-numbers: "1|2|"
+#| output-location: fragment
+quakes <- read.csv("data/india-quakes.csv")
+head(quakes, 3)
+```
+
+```{r}
+#| echo: true
+#| code-line-numbers: "|1|2|3|4|"
+#| output-location: fragment
+quakes_sf <- st_as_sf(quakes,
+                      coords = c("longitude", "latitude"),
+                      crs = 4326)
+print(quakes_sf, n = 3)
+```
+
+::: file-source
+**Source:** `india-quakes.csv` from this [USGS catalogue query](https://earthquake.usgs.gov/fdsnws/event/1/query?format=csv&starttime=2000-01-01&endtime=2026-01-01&minmagnitude=5&minlatitude=4&maxlatitude=40&minlongitude=64&maxlongitude=100&orderby=time-asc){target="_blank" rel="noopener noreferrer"}, which returns all 2,325 earthquakes.
+:::
+::::::::
+
+:::::: {.column .anno-column style="width:42%;"}
+::: {.anno cell="1" data-step="1" lines="1"}
+`quakes` has the 2,325 earthquakes of magnitude 5 or more in and around India from 2000 to 2025, from the [USGS catalogue](https://earthquake.usgs.gov/earthquakes/search/){target="_blank" rel="noopener noreferrer"}.
+:::
+
+::: {.anno cell="2" data-step="3" lines="2"}
+`coords` names the columns with the coordinates, **x (longitude) first**.
+:::
+
+::: {.anno cell="2" data-step="4" lines="3"}
+`crs = 4326` says the coordinates are longitude and latitude on the WGS 84 datum: the EPSG code used by GPS.
+:::
+::::::
+:::::::::::::
+
+## sf functions by task {#sf-functions}
+
+```{r}
+#| results: asis
+# The functions of sf by task; highlighted: those in the code on these slides.
+cat("```{=html}", readLines("code/sf-functions.html"), "```", sep = "\n")
+```
+
+::: sf-fn-key
+[Highlighted]{.used}: in the code on these slides. All 146 functions in sf 1.1.4; details in the [reference manual](https://r-spatial.github.io/sf/reference/){target="_blank" rel="noopener noreferrer"}.
+:::
+
+## Part 2 {#part-2 .statement-slide .part-slide}
+
+:::: part-layout
+::: part-message
+Maps with ggplot2
+
+[One geom for every geometry: **`geom_sf()`**]{.part-sub}
+:::
+
+![](images/part-2.svg){.part-image fig-alt="Choropleth map of India: the child sex ratio by district in 2011, from dark red for few girls per 1,000 boys, in the north-west, to pale yellow"}
+::::
+
+## ggplot2 constructs plots using a layered grammar of graphics {#ggplot-demo}
+
+::::::: build
+:::: build-code
+```{r}
+#| label: ggplot-demo
+#| echo: true
+#| code-line-numbers: "1-5|7|7-9|7-12|7-15|"
+#| eval: false
+library(ggplot2)
+haryana <- census |>
+  filter(state == "Haryana") |>
+  mutate(men = 100 * literate_males / males_7plus,
+         women = 100 * literate_females / females_7plus)
+
+ggplot(haryana, aes(x = men, y = women)) +
+  geom_point(aes(size = population / 1e6),
+                 colour = "#be830e") +
+  geom_text(aes(label = district_name),
+                vjust = -1.2,
+                check_overlap = TRUE) +
+  labs(x = "Men who can read and write (%)",
+       y = "Women who can read and write (%)",
+       size = "Population (millions)")
+```
+::::
+
+:::: build-plot
+```{r}
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 7.6
+#| fig-alt: "Scatterplot of the 21 districts of Haryana in 2011: the percentage of women who can read and write against the percentage of men, with bigger points for bigger districts. In every district the percentage is lower for women; Mewat, at 37 percent of women and 70 percent of men, is far below the others."
+plot_steps("ggplot-demo", from = 7,
+  add = list(scale_x_continuous(expand = expansion(mult = 0.1)),
+    scale_y_continuous(expand = expansion(mult = 0.08)),
+    theme_minimal(base_size = 18),
+    theme(text = element_text(colour = ink), panel.grid.minor = element_blank(),
+          panel.grid.major = element_line(colour = "#dcd8cc"),
+          plot.background = element_blank(), panel.background = element_blank(),
+          geom = element_geom(ink = ink, fontsize = 13),
+          axis.title.x = element_text(margin = margin(t = 12)),
+          axis.title.y = element_text(margin = margin(r = 12)),
+          plot.margin = margin(5, 5, 5, 30),
+          legend.title = element_text(margin = margin(r = 16)),
+          legend.position = "bottom")))
+```
+::::
+:::::::
+
+<!-- Lines from the arguments to what they set in the plot: see anno-links.html -->
+
+```{=html}
+<script type="application/json" class="plot-links">
+[
+  {"step": 2, "line": 7, "code": "x = men", "to": "men"},
+  {"step": 2, "line": 7, "code": "y = women", "to": "women", "edge": "above", "lane": 1},
+  {"step": 3, "line": 8, "code": "size = population / 1e6", "to": "population/1e+06", "lane": 1},
+  {"step": 3, "line": 9, "code": "colour = \"#be830e\"", "to": "point"},
+  {"step": 4, "line": 10, "code": "label = district_name", "to": "Mewat"},
+  {"step": 5, "line": 13, "code": "x = \"Men who can read and write (%)\"", "to": "Men who can read and write (%)", "lane": 1},
+  {"step": 5, "line": 14, "code": "y = \"Women who can read and write (%)\"", "to": "Women who can read and write (%)", "lane": 2},
+  {"step": 5, "line": 15, "code": "size = \"Population (millions)\"", "to": "Population (millions)"}
+]
+</script>
+```
+
+::: slide-footnote
+Wickham, H. (2010). A Layered Grammar of Graphics. *Journal of Computational and Graphical Statistics*, 19(1), 3–28. [doi:10.1198/jcgs.2009.07098](https://doi.org/10.1198/jcgs.2009.07098){target="_blank" rel="noopener noreferrer"}
+:::
+
+## `geom_sf()` draws any simple feature {#geom-sf}
+
+::::::: build
+:::: build-code
+```{r}
+#| label: geom-sf
+#| echo: true
+#| code-line-numbers: "1|1-2|1-5|7-9|11-12|"
+#| eval: false
+india_map <- ggplot() +
+  geom_sf(data = india) +
+  geom_sf(data = districts,
+          fill = "black",
+          colour = "white")
+
+india_map +
+  coord_sf(xlim = c(74, 81),
+           ylim = c(8, 14))
+
+india_map +
+  coord_sf(crs = "+proj=ortho +lat_0=20 +lon_0=80")
+```
+::::
+
+:::: build-plot
+```{r}
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 8.6
+#| fig-alt: "India's districts in black with white borders, in an orthographic projection, as on a globe seen from above 20 degrees north, 80 degrees east: the lines of longitude and latitude are curved"
+plot_steps("geom-sf", from = 1,
+  add = theme(axis.text = element_text(colour = "#5b6b63", size = rel(1.05)),
+    axis.text.x = element_text(margin = margin(t = 8)),
+    axis.text.y = element_text(margin = margin(r = 8)),
+    panel.grid.major = element_line(colour = "#ddd6c4", linewidth = 0.4)))
+```
+::::
+:::::::
+
+## Maps have coordinate reference systems {#crs-why}
+
+[A CRS has a **datum**, a model of the Earth’s shape, and, for a flat map, a **projection** that flattens it. An EPSG code names a CRS.]{.crs-lead}
+
+:::::::::::::::: {#crs-globe .globe-morph}
+::::::::: globe-stage
+```{=html}
+<canvas class="globe-canvas" role="img" aria-label="A globe centred on India, in three models of the Earth, each followed by its flat world map in the Equal Earth projection: a sphere; an ellipsoid, flattened at the poles, whose map shifts places towards the equator compared with the sphere&#x27;s map; and the lumpy Earth, coloured by geoid height, lowest just south of India, whose map keeps the colours. India is in gold."></canvas>
+```
+
+::::::: {.globe-legend aria-hidden="true"}
+::: globe-legend-title
+Geoid height
+:::
+
+::: globe-legend-bar
+:::
+
+::: globe-legend-labels
+−100 m0+100 m
+:::
+
+::: globe-legend-note
+below · above the ellipsoid
+:::
+:::::::
+:::::::::
+
+:::::::: globe-controls
+:::::: globe-track
+:::: globe-rail
+::: globe-rail-fill
+:::
+::::
+
+<button type="button" class="globe-stop" data-stage="0" data-name="Sphere" style="left: 0%">
+[]{.dot}[Sphere]{.label}
+</button>
+<button type="button" class="globe-stop map-stop" data-stage="1" data-name="Sphere, flat map" style="left: 20%">
+[]{.dot}[flat map]{.label}
+</button>
+<button type="button" class="globe-stop" data-stage="2" data-name="Ellipsoid" style="left: 40%">
+[]{.dot}[Ellipsoid]{.label}
+</button>
+<button type="button" class="globe-stop map-stop" data-stage="3" data-name="Ellipsoid, flat map" style="left: 60%">
+[]{.dot}[flat map]{.label}
+</button>
+<button type="button" class="globe-stop" data-stage="4" data-name="Lumpy Earth" style="left: 80%">
+[]{.dot}[Lumpy Earth]{.label}
+</button>
+<button type="button" class="globe-stop map-stop" data-stage="5" data-name="Lumpy Earth, flat map" style="left: 100%">
+[]{.dot}[flat map]{.label}
+</button>
+
+::: {.globe-handle role="slider" aria-label="Stage of the globe" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"}
+:::
+::::::
+
+::: globe-captions
+**Start simple: a sphere.** A longitude and a latitude fix each place on it.
+
+**A projection flattens it.** Equal Earth keeps areas in proportion; no flat map keeps areas, shapes, distances and directions all at once.
+
+**An ellipsoid fits better**: the Earth bulges at the equator. WGS 84, used by GPS, is 43 km wider there than from pole to pole (flattening exaggerated 30 times). This model is the **datum**.
+
+**Same projection, new datum: places move** (dashed: the sphere's map). For real the shift is kilometres; between India's old Everest datum and WGS 84, up to a few hundred metres.
+
+**The real Earth is lumpy.** Gravity is uneven, so mean sea level is too: the geoid is 107 m below the ellipsoid just south of India and 85 m above it in Papua New Guinea (exaggerated 7,000 times).
+
+**On a map, the geoid gives heights, not positions.** Places stay where the datum put them; elevation above sea level is the height above the ellipsoid minus the geoid's.
+:::
+::::::::
+
+[]{.fragment .globe-step aria-hidden="true"} []{.fragment .globe-step aria-hidden="true"} []{.fragment .globe-step aria-hidden="true"} []{.fragment .globe-step aria-hidden="true"} []{.fragment .globe-step aria-hidden="true"}
+::::::::::::::::
+
+```{=html}
+<script src="js/d3.v6.min.js"></script>
+```
+
+```{=html}
+<script src="js/crs-globe-data.js"></script>
+```
+
+```{=html}
+<script src="js/crs-globe.js"></script>
+```
+
+## Same place, different numbers {#crs-numbers}
+
+:::: crs-top
+```{r}
+#| echo: true
+#| code-line-numbers: "1-3|4|5|"
+#| output: false
+places <- st_sfc(st_point(c(77.0063, 28.9875)),  # Sonipat
+                 st_point(c(77.2090, 28.6139)),  # New Delhi
+                 crs = 4326)  # WGS 84
+st_transform(places, 3857)  # Web Mercator
+st_transform(places, 4146)  # Kalianpur 1975, on the Everest datum
+```
+
+[A CRS says what x and y mean: their **units**, where they count from, and the **datum**.]{.crs-lead}
+::::
+
+```{r}
+#| results: asis
+#| fig-width: 4.25
+#| fig-height: 4.7
+local({
+  places <- st_sfc(st_point(c(77.0063, 28.9875)), st_point(c(77.2090, 28.6139)), crs = 4326)
+  km <- scales::label_number(scale = 1e-3, big.mark = ",", suffix = " km")
+  metres <- function(v) paste(format(round(v), big.mark = ","), "m")
+  in_degrees <- function(xy) sprintf("%.4f°E\n%.4f°N", xy[, 1], xy[, 2])
+  in_metres <- function(xy) sprintf("x = %s\ny = %s", metres(xy[, 1]), metres(xy[, 2]))
+  # Inter is wider than the font svglite measures with, so pad the label box.
+  pad <- function(x) gsub("(\n|$)", "\u00a0\u00a0\u00a0\\1", x)
+  panel <- function(crs, title, subtitle, numbers, xb, yb, wider, labels = waiver()) {
+    xy <- st_coordinates(st_transform(places, crs))
+    box <- st_bbox(st_transform(india, crs)) + c(0, 0, wider, 0)
+    # The places are close together, so each has a line to its label.
+    at <- data.frame(x = xy[, 1], y = xy[, 2],
+                     label_x = xy[, 1] + 0.11 * (box[["xmax"]] - box[["xmin"]]),
+                     label_y = xy[, 2] + c(0.135, -0.15) * (box[["ymax"]] - box[["ymin"]]),
+                     label = pad(paste0(c("Sonipat", "New Delhi"), "\n", numbers(xy))))
+    ggplot() +
+      geom_sf(data = land, fill = "#eeeadf", colour = NA) +
+      geom_sf(data = india, fill = "#cfdccf", colour = NA) +
+      geom_segment(data = at, aes(x, y, xend = label_x, yend = label_y), colour = ink, linewidth = 0.5) +
+      geom_point(data = at, aes(x, y), shape = 21, size = 3, stroke = 0.9, colour = ink,
+                 fill = c("#e3a92b", "#d23a2a")) +
+      geom_label(data = at, aes(label_x, label_y, label = label), hjust = 0, size = 16 / .pt,
+                 colour = ink, fill = "#ffffffe6", linewidth = 0, lineheight = 1.05,
+                 label.padding = unit(6, "pt")) +
+      coord_sf(crs = crs, datum = crs, default_crs = crs, xlim = box[c(1, 3)], ylim = box[c(2, 4)]) +
+      scale_x_continuous(breaks = xb, labels = labels) +
+      scale_y_continuous(breaks = yb, labels = labels) +
+      labs(title = title, subtitle = subtitle, x = NULL, y = NULL) +
+      theme(panel.grid.major = element_line(colour = "#ddd6c4", linewidth = 0.4),
+            axis.text = element_text(colour = "#5b6b63", size = rel(0.8)),
+            plot.subtitle = element_text(colour = "#5b6b63", size = rel(0.9), margin = margin(b = 10)))
+  }
+  # What the pictures say, for the alt text.
+  said <- function(crs, numbers) {
+    x <- gsub("\n", ", ", numbers(st_coordinates(st_transform(places, crs))))
+    sprintf("Sonipat, in Haryana, is at %s, and New Delhi, just south of it, is at %s", x[1], x[2])
+  }
+  plots_at_steps(
+    list(
+      panel(4326, "WGS 84 longitude and latitude", "EPSG:4326 · degrees east and north",
+            in_degrees, c(70, 80, 90), c(10, 20, 30), wider = 3),
+      panel(3857, "Web Mercator", "EPSG:3857 · metres from 0°E, 0°N",
+            in_metres, c(8e6, 1e7), seq(1e6, 5e6, 1e6), wider = 4e4, km),
+      panel(4146, "Kalianpur 1975", "EPSG:4146 · on the Everest datum",
+            in_degrees, c(70, 80, 90), c(10, 20, 30), wider = 3)
+    ),
+    steps = 1:3,
+    alts = c(paste("India in longitude and latitude, with axes from 70 to 90 degrees east and 10 to 30 degrees north.", said(4326, in_degrees)),
+             paste("India in Web Mercator, slightly stretched north-south, with axes in kilometres from 0 degrees east, 0 degrees north.", said(3857, in_metres)),
+             paste("India in longitude and latitude on the older Kalianpur 1975 datum. It looks the same as the first map, but the numbers differ.", said(4146, in_degrees))),
+    class = "step-row crs-row"
+  )
+})
+```
+
+## Choropleth map: fill regions by a variable {#choropleth}
+
+::::::: build
+:::: build-code
+```{r}
+#| label: choropleth
+#| echo: true
+#| code-line-numbers: "1-3|4-7|9-10|9-14|9-15|9-16|9-21|"
+#| eval: false
+# Albers equal-area projection, for India
+india_albers <-
+  "+proj=aea +lat_0=20 +lon_0=80 +lat_1=12 +lat_2=28"
+india <- st_transform(india, india_albers)
+districts_census <- districts_census |>
+  st_transform(india_albers) |>
+  mutate(csr = 1000 * girls / boys)
+
+ggplot() +
+  geom_sf(data = india) +
+  geom_sf(data = districts_census,
+          aes(fill = csr),
+          colour = "white",
+          linewidth = 0.05) +
+  scale_fill_distiller(palette = "YlOrRd") +
+  labs(fill = "Girls per\n1,000 boys") +
+  geom_sf(data = places[1],  # Sonipat
+          colour = "black",
+          shape = 1,  # hollow circle
+          size = 5,
+          stroke = 1.5)
+```
+::::
+
+:::: build-plot
+```{r}
+#| results: asis
+#| fig-width: 8.8
+#| fig-height: 8.6
+#| fig-alt: "Choropleth map of India's districts coloured by child sex ratio, from dark red for the lowest ratios to pale yellow for the highest. The darkest districts are in Haryana, Punjab, western Uttar Pradesh, Rajasthan, Gujarat and Jammu. A hollow black circle marks Sonipat, in the dark belt north of Delhi."
+plot_steps("choropleth", from = 9)
+```
+::::
+:::::::
+
+## Part 3 {#part-3 .statement-slide .part-slide}
+
+:::: part-layout
+::: part-message
+Hex maps
+
+[Make every region the same size with **hexmap**]{.part-sub}
+:::
+
+![](images/part-3.svg){.part-image .part-image-tall fig-alt="Australia's electoral divisions coloured by state, and below, the same divisions as equal-sized hexagons, with each state kept together"}
+::::
+
+## Land doesn’t vote, people do {#area-seats}
+
+:::::::: columns
+:::: {.column style="width:46%;"}
+```{r}
+#| fig-width: 8.4
+#| fig-height: 8.8
+#| fig-alt: "The 2025 Australian federal election map again: most of the land is blue for the Coalition"
+party_map(election)
+```
+::::
+
+::::: {.column style="width:54%;"}
+[2025 Australian federal election]{.eyebrow}
+
+```{r}
+#| fig-width: 9.6
+#| fig-height: 4.4
+#| fig-alt: "Stacked bars. Share of seats: Labor 63 percent, Coalition 29 percent, others 9 percent. Share of the map: Labor 22 percent, Coalition 70 percent, others 8 percent."
+shares <- election |>
+  mutate(area = as.numeric(st_area(geometry))) |>
+  st_drop_geometry() |>
+  group_by(party) |>
+  summarise(seats = n(), area = sum(area)) |>
+  mutate(`Share of seats` = seats / sum(seats), `Share of the map` = area / sum(area)) |>
+  tidyr::pivot_longer(starts_with("Share"), names_to = "measure", values_to = "share") |>
+  mutate(party = factor(party, rev(names(party_colours))),
+         measure = factor(measure, c("Share of the map", "Share of seats")))
+ggplot(shares, aes(share, measure, fill = party)) +
+  geom_col(width = 0.62, colour = cream, linewidth = 1.2) +
+  geom_text(aes(label = if_else(share > 0.12, scales::percent(share, accuracy = 1), "")),
+            position = position_stack(vjust = 0.5), colour = "white",
+            family = "sans", fontface = "bold", size = 26 / .pt) +
+  scale_fill_manual(values = party_colours, guide = "none") +
+  theme(axis.text.y = element_text(size = rel(1.15), face = "bold", hjust = 1, margin = margin(r = 10)))
+```
+
+::: insight
+Labor won **63%** of the seats, but only **22%** of the map.
+:::
+:::::
+::::::::
+
+## The 2025 Australian election data {#election-data .output-before-all}
+
+```{r}
+#| echo: true
+#| code-line-numbers: "1|2|3|4-6|7|"
+#| output-location: fragment
+library(hexmap)  # remotes::install_github("mitchelloharawild/hexmap")
+election <- aus_election_2025 |>
+  st_transform(9473) |>  # Australian Albers: equal area
+  mutate(party = case_when(party == "ALP" ~ "Labor",
+                           party %in% c("LP", "LNP", "NP") ~ "Coalition",
+                           .default = "Other"))
+election
+```
+
+::: file-source
+**Source:** `aus_election_2025` ships with hexmap: the winners from the [Australian Electoral Commission](https://results.aec.gov.au/){target="_blank" rel="noopener noreferrer"}, on the electoral divisions of the [ABS ASGS Edition 3](https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs-edition-3){target="_blank" rel="noopener noreferrer"} (CC BY 4.0).
+:::
+
+## A hex map in one function call {#hexmap}
+
+::::::: build
+:::: build-code
+```{r}
+#| label: hexmap
+#| echo: true
+#| code-line-numbers: "1-2|4-9"
+#| eval: false
+election_hex <- hexmap(election,
+                       layout_hierarchy(state))
+
+ggplot(election_hex) +
+  geom_sf(aes(fill = party), colour = "white") +
+  scale_fill_manual("Party",
+                    values = c(Labor = "#e34948",
+                               Coalition = "#2a78d6",
+                               Other = "#eda100"))
+```
+::::
+
+:::: build-plot
+```{r}
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 8.6
+#| fig-alt: "Hex map of Australia: 150 equal hexagons in the rough shape of Australia, grouped by state with white gaps between states, and Tasmania kept as an island. Red Labor hexagons now fill most of New South Wales, Victoria, Western Australia and South Australia."
+plot_steps("hexmap", from = 4,
+  add = theme(legend.title = element_text(size = 23), legend.text = element_text(size = 21),
+              legend.key.width = unit(26, "pt"), legend.key.height = unit(30, "pt")))
+```
+::::
+:::::::
+
+::: slide-footnote
+O’Hara-Wild, M. and Tanaka, E. (2026). *hexmap: Convert a Map into a Hexagon Tile Map*. R package version 0.0.0.9000. [github.com/mitchelloharawild/hexmap](https://github.com/mitchelloharawild/hexmap){target="_blank" rel="noopener noreferrer"}
+:::
+
+## Same rows, new geometry: link the two maps {#hexmap-linked}
+
+```{r}
+library(ggiraph)
+linked_map <- function(x) {
+  ggplot(x) +
+    geom_sf_interactive(
+      aes(fill = party, data_id = division,
+          tooltip = paste0(division, " (", state, "): ", party)),
+      colour = "white", linewidth = 0.15) +
+    scale_fill_manual(values = party_colours, guide = "none") +
+    coord_sf(datum = NA)
+}
+girafe(
+  ggobj = patchwork::wrap_plots(linked_map(election), linked_map(election_hex)),
+  width_svg = 16, height_svg = 7.6, bg = "transparent",
+  options = list(
+    opts_hover(css = "fill:#f1c56d;stroke:#203c34;stroke-width:2px;"),
+    opts_hover_inv(css = "opacity:0.35;"),
+    opts_tooltip(css = paste0(
+      "background:#203c34;color:#fff;padding:10px 16px;border-radius:10px;",
+      "font-family:Inter,sans-serif;font-size:24px;")),
+    opts_sizing(rescale = TRUE),
+    opts_toolbar(hidden = c("selection", "zoom", "misc"))
+  )
+)
+```
+
+[Hover over a division. `hexmap()` keeps the rows in order, so a shared `data_id` in **ggiraph** links the two maps.]{.slide-note .big}
+
+## How hexmap works {#hexmap-how}
+
+```{r}
+#| results: asis
+source("code/08-hexmap-steps.R")
+steps <- hexmap_step_plots(election)
+step_titles <- c("Divisions, grouped by state", "Warp the states", "Move divisions to hexagons", "Hex map")
+step_alts <- c(
+  "Australia's electoral divisions on the map, coloured by state",
+  "The states after hexmap's warp: New South Wales and Victoria grow and Western Australia shrinks; a dashed line shows the original outline",
+  "The hexagons of each state, with an arrow from each division's place in its state to its hexagon; most arrows fan out from the cities",
+  "The final hex map: 150 equal hexagons, coloured by state, with white gaps between states and Tasmania as an island"
+)
+step_cards <- vapply(seq_along(steps), function(i) {
+  file <- tempfile(fileext = ".svg")
+  svglite::svglite(file, width = 6, height = 6 * attr(steps, "ratio"), bg = "transparent", fix_text_size = FALSE)
+  print(steps[[i]])
+  invisible(dev.off())
+  sprintf('<div class="hexmap-step"><p class="step-title"><span class="step-num">%d</span> %s</p><div class="plot-svg">%s</div></div>',
+          i, step_titles[[i]], svg_inline(file, paste0("hexmap-step-", i), step_alts[[i]]))
+}, "")
+cat("\n```{=html}\n<div class=\"hexmap-steps\">", step_cards, "</div>\n```\n", sep = "\n")
+```
+
+::: slide-footnote
+O’Hara-Wild, M. and Tanaka, E. (2026). *hexmap: Convert a Map into a Hexagon Tile Map*. R package version 0.0.0.9000. [github.com/mitchelloharawild/hexmap](https://github.com/mitchelloharawild/hexmap){target="_blank" rel="noopener noreferrer"}
+:::
+
+## Choose a layout {#hexmap-layouts}
+
+```{r}
+#| echo: true
+#| code-line-numbers: "1|2|3|4|"
+#| eval: false
+hexmap(election, layout_hierarchy(state))  # default
+hexmap(election, layout_diffusion(state))
+hexmap(election, layout_compact(state))
+hexmap(election, layout_slice(state))
+```
+
+```{r}
+#| results: asis
+#| fig-width: 4.4
+#| fig-height: 5
+layouts <- list(
+  "layout_hierarchy()" = hexmap(election, layout_hierarchy(state)),
+  "layout_diffusion()" = hexmap(election, layout_diffusion(state)),
+  "layout_compact()" = hexmap(election, layout_compact(state)),
+  "layout_slice()" = hexmap(election, layout_slice(state))
+)
+# The same width and height for every map, so that all hexagons are the same size.
+boxes <- vapply(layouts, function(hex) as.numeric(st_bbox(hex)), numeric(4))
+half <- c(max(boxes[3, ] - boxes[1, ]), max(boxes[4, ] - boxes[2, ])) / 2 * 1.01
+layout_panel <- function(hex, title) {
+  borders <- hex |> group_by(state) |> summarise()
+  box <- as.numeric(st_bbox(hex))
+  ggplot(hex) +
+    geom_sf(aes(fill = state), colour = "white", linewidth = 0.15) +
+    geom_sf(data = borders, fill = NA, colour = "white", linewidth = 0.9) +
+    scale_fill_manual(values = state_colours, guide = "none") +
+    coord_sf(datum = NA, expand = FALSE, xlim = mean(box[c(1, 3)]) + c(-1, 1) * half[1],
+             ylim = mean(box[c(2, 4)]) + c(-1, 1) * half[2]) +
+    labs(title = title) +
+    theme(plot.title = element_text(hjust = 0.5, size = rel(1.05), margin = margin(b = 8)))
+}
+plots_at_steps(
+  Map(layout_panel, layouts, names(layouts)),
+  steps = 1:4,   # each map appears with its line of code
+  alts = paste("Hex map of Australia's electoral divisions coloured by state, with white lines between states:",
+               c("the hierarchy layout keeps the outline of Australia",
+                 "the diffusion layout keeps the outline of Australia",
+                 "the compact layout draws each state as a compact block",
+                 "the slice layout cuts a rectangle into states with straight borders")),
+  class = "step-row layout-row"
+)
+```
+
+```{r}
+#| results: asis
+cat('\n```{=html}\n<div class="state-key"><strong>State</strong>',
+    sprintf('<span><i style="background:%s"></i>%s</span>', state_colours, names(state_colours)),
+    '</div>\n```\n', sep = "")
+```
+
+## Now who won? {#who-won}
+
+```{r}
+#| fig-width: 18
+#| fig-height: 7.8
+#| fig-alt: "Side by side: the geographic election map, mostly blue for the Coalition, and the hex map, where red Labor seats fill most of the map. Labor 94 seats, Coalition 43, others 13."
+counts <- count(st_drop_geometry(election), party)
+seat_labels <- setNames(
+  paste0(c(Labor = "Labor", Coalition = "Coalition", Other = "Others")[counts$party],
+         ": ", counts$n, " seats"),
+  counts$party)
+side <- function(x, title) {
+  party_map(x, legend = "none") + labs(title = title) +
+    theme(plot.title = element_text(hjust = 0.5, size = rel(1.2)))
+}
+patchwork::wrap_plots(side(election, "Geography"), side(election_hex, "Hex map")) +
+  patchwork::plot_layout(guides = "collect") &
+  scale_fill_manual(values = party_colours, labels = seat_labels,
+                    breaks = names(party_colours), name = NULL) &
+  theme(legend.position = "bottom", legend.text = element_text(size = rel(1.05)),
+        legend.key.spacing.x = unit(36, "pt"))
+```
+
+[Choropleth maps show where the land is. Hex maps show where the **seats** are.]{.statement-line}
+
+## Part 4 {#part-4 .statement-slide .part-slide}
+
+:::: part-layout
+::: part-message
+Uncertainty on maps
+
+[Estimates and their uncertainty together with **ggincerta**]{.part-sub}
+:::
+
+![](images/part-4.svg){.part-image fig-alt="Lok Sabha constituencies of southern India filled with small pixels of women's internet use, from pale in northern Karnataka to deep blue along the coast of Kerala"}
+::::
+
+## Survey estimates come with uncertainty {#survey-se}
+
+```{r}
+#| echo: true
+#| code-line-numbers: "1|2-4|5|"
+internet <- read.csv("data/women-internet.csv")
+pcs <- read_sf("data/lok-sabha-2019.gpkg") |>
+  st_transform(india_albers) |>
+  left_join(internet, join_by(pc_id, constituency)) |>
+  mutate(se = (upper - lower) / (2 * 1.96))  # from the 95% interval
+```
+
+::: file-source
+**Source:** `women-internet.csv` from [India Policy Insights](https://doi.org/10.7910/DVN/7QB1BY){target="_blank" rel="noopener noreferrer"} (Harvard Geographic Insights Lab, CC0): women aged 15–49 who have ever used the internet, modelled from [NFHS-5](https://dhsprogram.com/publications/publication-FR375-DHS-Final-Reports.cfm){target="_blank" rel="noopener noreferrer"} (2019–21) for each Lok Sabha constituency, with a 95% credible interval. `lok-sabha-2019.gpkg` from [DataMeet](https://github.com/datameet/maps/tree/master/parliamentary-constituencies){target="_blank" rel="noopener noreferrer"} (the 2008 delimitation, CC0).
+:::
+
+:::: fragment
+```{r}
+#| fig-width: 18
+#| fig-height: 6
+#| fig-alt: "Left, a map of women's internet use by Lok Sabha constituency, highest in Kerala, Goa, the north-west, the north-east and the cities, with the twelve constituencies with the widest intervals outlined in gold: they are so small that they show only as gold specks at Mumbai, Pune, Hyderabad, Bangalore, Chennai and Kolkata. Right, every constituency's estimate with its 95% interval, sorted from lowest to highest: most intervals are narrow, and the widest, in gold, are the city seats, such as Secunderabad, from 15 to 52 percent, and Mumbai North-East, from 56 to 91 percent."
+iv <- st_drop_geometry(pcs) |>
+  filter(!is.na(internet)) |>
+  arrange(internet) |>
+  mutate(rank = row_number(), widest = rank(-se) <= 12)
+named <- c("Secunderabad", "Mumbai North-East", "Chennai South", "Katihar", "Arunachal East")
+map_est <- ggplot() +
+  geom_sf(data = india, fill = base_fill, colour = NA) +
+  geom_sf(data = pcs, aes(fill = internet), colour = NA) +
+  geom_sf(data = filter(pcs, constituency %in% iv$constituency[iv$widest]),
+          fill = NA, colour = "#be830e", linewidth = 1.4) +
+  scale_fill_distiller(palette = "YlGnBu", direction = 1, name = "Women who\nhave used\nthe internet (%)") +
+  coord_sf(datum = NA) +
+  theme(legend.position = "left")
+intervals <- ggplot(iv, aes(rank, internet)) +
+  geom_linerange(aes(ymin = lower, ymax = upper), colour = "#b8c4bd", linewidth = 0.55) +
+  geom_linerange(data = filter(iv, widest), aes(ymin = lower, ymax = upper),
+                 colour = "#be830e", linewidth = 1.1) +
+  geom_point(size = 0.7, colour = ink) +
+  ggrepel::geom_label_repel(data = filter(iv, constituency %in% named),
+                            aes(label = constituency), family = "sans", fontface = "bold",
+                            size = 18 / .pt, colour = ink, fill = "#f8f6efdd", label.size = 0,
+                            box.padding = 0.7, min.segment.length = 0, seed = 2,
+                            nudge_x = c(-120, -260, -250, 60, 20)[match(filter(iv, constituency %in% named)$constituency, named)],
+                            nudge_y = c(14, 8, 4, 20, -22)[match(filter(iv, constituency %in% named)$constituency, named)]) +
+  scale_y_continuous(labels = function(x) paste0(x, "%"), breaks = seq(0, 100, 20)) +
+  labs(x = "Lok Sabha constituencies, from lowest to highest estimate", y = "Women who have used the internet") +
+  theme_minimal(base_size = 17, base_family = "sans") +
+  theme(text = element_text(colour = ink), panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(), axis.text.x = element_blank(),
+        plot.background = element_blank(), axis.title = element_text(size = rel(0.9)))
+patchwork::wrap_plots(map_est, intervals, widths = c(1, 1.25))
+```
+::::
+
+## Two maps, one story? {#two-maps}
+
+::::::: build
+:::: build-code
+```{r}
+#| label: two-maps
+#| echo: true
+#| code-line-numbers: "1|2-7|8-14|15|"
+#| eval: false
+library(patchwork)
+p_est <- ggplot(pcs) +
+  geom_sf(data = india) +
+  geom_sf(aes(fill = internet), colour = NA) +
+  scale_fill_distiller(palette = "YlGnBu",
+                       direction = 1,
+                       name = "Internet\nuse (%)")
+p_se <- ggplot(pcs) +
+  geom_sf(data = india) +
+  geom_sf(aes(fill = se), colour = NA) +
+  scale_fill_fermenter(palette = "Greys",
+                       direction = 1,
+                       breaks = c(2, 4, 6, 8),
+                       name = "Standard\nerror")
+p_est | p_se  # patchwork: side by side
+```
+::::
+
+:::: build-plot
+```{r}
+#| results: asis
+#| fig-width: 11
+#| fig-height: 6.4
+#| fig-alt: "Two maps of India's Lok Sabha constituencies: women's internet use, and its standard error, which is highest along the west coast and in the small city seats"
+plot_steps("two-maps", from = 2)
+```
+::::
+:::::::
+
+::: code-note
+Side-by-side maps show each variable well, but readers must match 543 constituencies between the maps, and the most uncertain seats are too small to see.
+:::
+
+## ggincerta: uncertainty layers for ggplot2 {#ggincerta}
+
+::::::: gg-intro
+:::: gg-intro-code
+```{r}
+#| echo: true
+#| code-line-numbers: "1|2|4-6|7|"
+#| eval: false
+install.packages("ggincerta")
+library(ggincerta)
+
+# Value and uncertainty
+# in one aesthetic
+aes(fill = duo(internet, se))
+aes(fill = duo_pixel(internet, se))
+```
+::::
+
+:::: {.gg-intro-maps .fragment}
+```{r}
+#| fig-width: 11
+#| fig-height: 6.6
+#| fig-alt: "Three maps of women's internet use in the Lok Sabha constituencies of southern India: a bivariate choropleth, a value-suppressing palette map and a pixel map"
+south <- pcs |>
+  filter(state %in% c("Karnataka", "Kerala", "Tamil Nadu"))
+south_states <- south |> group_by(state) |> summarise()
+gallery <- function(p, title) {
+  p + geom_sf(data = south_states, fill = NA, colour = "#5c6b63", linewidth = 0.35, inherit.aes = FALSE) +
+    coord_sf(datum = NA, expand = FALSE) + labs(title = title) +
+    theme(legend.position = "none", plot.title.position = "panel",
+          plot.title = element_text(size = 19, hjust = 0.5, margin = margin(b = 10)))
+}
+patchwork::wrap_plots(
+  gallery(ggplot(south) + geom_sf(aes(fill = duo(internet, se)), colour = "white", linewidth = 0.15) +
+            scale_fill_bivariate(quantile = TRUE), "Bivariate"),
+  gallery(ggplot(south) + geom_sf(aes(fill = duo(internet, se)), colour = "white", linewidth = 0.15) +
+            scale_fill_vsup(), "Value-suppressing"),
+  gallery(ggplot(south, aes(fill = duo_pixel(internet, se))) +
+            geom_sf_pixel(n = 50, distribution = "normal", seed = 2026) +
+            scale_fill_pixel(palette = "YlGnBu", direction = 1), "Pixel"),
+  nrow = 1
+)
+```
+::::
+:::::::
+
+::: slide-footnote
+Ma, M. X., Li, W., Vu, Q., Hui, F. and Tanaka, E. (2026). *Reframing Spatial Uncertainty Visualisation with a Layered Grammar of Graphics*. [arXiv:2610.40258](https://arxiv.org/abs/2610.40258){target="_blank" rel="noopener noreferrer"}\
+Ma, X. and Tanaka, E. (2026). *ggincerta: Extend ‘ggplot2’ with Layers and Scales for Spatial Uncertainty Visualization*. R package version 0.2.2. [doi:10.32614/CRAN.package.ggincerta](https://doi.org/10.32614/CRAN.package.ggincerta){target="_blank" rel="noopener noreferrer"}
+:::
+
+## Bivariate choropleth map {#bivariate}
+
+:::::::: columns
+::::: {.column style="width:49%;"}
+```{r}
+#| label: bivariate-code
+#| echo: true
+#| code-line-numbers: "1-2|1-4|1-7"
+#| eval: false
+ggplot(pcs) +
+  geom_sf(data = india) +
+  geom_sf(aes(fill = duo(internet, se)),
+              colour = NA) +
+  scale_fill_bivariate(quantile = TRUE,
+                       var1_name = "Internet use (%)",
+                       var2_name = "Standard error")
+```
+
+::: code-note
+The estimate and its standard error are each cut into four bins, here at their quartiles, and every combination gets a colour from a 2D palette. Shows both at once, but the reader must decode a whole grid of colours.
+:::
+:::::
+
+:::: {.column style="width:51%;"}
+```{r}
+#| results: asis
+#| fig-width: 9.6
+#| fig-height: 7.6
+#| fig-alt: "Bivariate choropleth of India's Lok Sabha constituencies: colours combine women's internet use and its standard error, with a four-by-four colour grid legend; the more uncertain seats, in blue and teal, run down the west coast and through the south, while central India and the north-east are precise"
+plot_steps("bivariate-code", from = 1,
+  add = big_key)
+```
+::::
+::::::::
+
+## Value-suppressing uncertainty palette {#vsup}
+
+:::::::: columns
+::::: {.column style="width:49%;"}
+```{r}
+#| label: vsup-code
+#| echo: true
+#| code-line-numbers: "1-2|1-4|1-6"
+#| eval: false
+ggplot(pcs) +
+  geom_sf(data = india) +
+  geom_sf(aes(fill = duo(internet, se)),
+              colour = NA) +
+  scale_fill_vsup(title_value = "Internet use (%)",
+                  title_uncertainty = "Standard error")
+```
+
+::: code-note
+As uncertainty grows, colours merge into fewer, lighter and greyer bins, so readers can’t over-read the noisiest seats (Correll, Moritz and Heer, 2018).
+:::
+:::::
+
+:::: {.column style="width:51%;"}
+```{r}
+#| results: asis
+#| fig-width: 9.6
+#| fig-height: 7.6
+#| fig-alt: "Map of India's Lok Sabha constituencies with a value-suppressing palette: precise seats, such as those of the north-east and the Gangetic plain, get distinct colours, while uncertain seats along the west coast and in the south fade towards grey; the legend is a wedge that narrows as uncertainty grows"
+plot_steps("vsup-code", from = 1,
+  add = big_key + theme(legend.key.width = unit(8.5, "cm"), legend.key.height = unit(8.5, "cm")))
+```
+::::
+::::::::
+
+## Pixel map {#pixel}
+
+::::::: build
+:::: build-code
+```{r}
+#| label: pixel
+#| echo: true
+#| code-line-numbers: "1-3|5|5-10|"
+#| eval: false
+south <- pcs |>
+  filter(state %in% c("Karnataka", "Kerala",
+                      "Tamil Nadu"))
+
+ggplot(south, aes(fill = duo_pixel(internet, se))) +
+  geom_sf_pixel(n = 50, seed = 2026,
+                distribution = "normal") +
+  scale_fill_pixel(palette = "YlGnBu",
+                   direction = 1,
+                   name = "Internet\nuse (%)")
+```
+::::
+
+:::: build-plot
+```{r}
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 8.4
+#| fig-alt: "Pixel map of women's internet use in the Lok Sabha constituencies of southern India: each seat is filled with pixels whose colours are drawn from its estimate and standard error; use is highest along the coast of Kerala, the seats of Bangalore look slightly speckled, and the seats of Chennai are too small to see"
+plot_steps("pixel", from = 5)
+```
+::::
+:::::::
+
+::: code-note
+Each seat is split into pixels, coloured by draws from N(estimate, se²). Uncertain seats look **speckled**; precise ones look even. Southern India only: pixels need space to show.
+:::
+
+## hexmap + ggincerta {#hexmap-ggincerta}
+
+:::::::: columns
+::::: {.column style="width:44%;"}
+```{r}
+#| label: hex-pixel
+#| echo: true
+#| code-line-numbers: "1-2|4-5|4-10|"
+#| output: false
+pcs_hex <- hexmap(pcs,
+                  layout_hierarchy(state))
+
+ggplot(pcs_hex,
+       aes(fill = duo_pixel(internet, se))) +
+  geom_sf_pixel(n = 130, seed = 2026,
+                distribution = "normal") +
+  scale_fill_pixel(palette = "YlGnBu",
+                   direction = 1,
+                   name = "Internet\nuse (%)")
+```
+
+::: code-note
+Both packages work with sf data frames and ggplot2, so they combine: every seat gets the same space, so the city seats appear, and their pixels speckle where we know less. The empty hexagon is Baharampur, which has no estimate.
+:::
+:::::
+
+:::: {.column style="width:56%;"}
+```{r}
+#| results: asis
+#| fig-width: 9.6
+#| fig-height: 8.4
+#| fig-alt: "All 543 Lok Sabha constituencies of India as a hex map, one equal hexagon per seat grouped by state, each filled with pixels whose colours are drawn from its estimate and standard error. Internet use is highest around Delhi and Punjab, Mumbai, Goa and Kerala, and lowest from Bihar to central India. A close-up of Mumbai and the seats around it shows their pixels in many shades: they are among the most uncertain seats."
+# The last step adds a close-up of Mumbai, where the seats are among the most
+# uncertain, in the empty space beside the map: 5.6 hexagons across.
+mumbai <- pcs_hex |> filter(grepl("^Mumbai", constituency)) |> st_centroid() |> st_coordinates() |>
+  colMeans() |> suppressWarnings()
+half <- 2.8 * sqrt(2 * median(as.numeric(st_area(pcs_hex))) / sqrt(3))
+window <- list(x = mumbai[["X"]] + c(-0.5, 1.5) * half, y = mumbai[["Y"]] + c(-0.9, 1.1) * half)
+close_up <- function(p) {
+  zoom <- p + coord_sf(xlim = window$x, ylim = window$y, expand = FALSE, datum = NA) +
+    labs(title = "Close-up: Mumbai") +
+    theme(legend.position = "none", plot.margin = margin(0, 2, 2, 2),
+          plot.title = element_text(size = 14.5, hjust = 0.5, margin = margin(b = 7)),
+          panel.background = element_rect(fill = cream, colour = NA),
+          panel.border = element_rect(fill = NA, colour = ink, linewidth = 1.4))
+  p + annotate("rect", xmin = window$x[1], xmax = window$x[2], ymin = window$y[1], ymax = window$y[2],
+               fill = NA, colour = ink, linewidth = 0.9) +
+    patchwork::inset_element(zoom, left = 0.69, right = 1, bottom = 0.245, top = 0.615, align_to = "full")
+}
+plot_steps("hex-pixel", from = 4, raster = TRUE, last = close_up,
+  add = list(coord_sf(datum = NA, expand = FALSE, clip = "off"),
+             theme(plot.margin = margin(4, 184, 4, 0), legend.position = "inside",
+                   legend.position.inside = c(1.32, 1), legend.justification = c(1, 1))))
+```
+::::
+::::::::
+
+## Take-home messages {#summary .closing-slide data-footer="false"}
+
+::::::::::: summary-layout
+::: summary-points
+1.  **sf** reads, writes and manipulates spatial data.
+2.  **ggplot2** has a layer function, `geom_sf()`, that draws the map.
+3.  **hexmap** transforms the regions of a map to the same size, while maintaining groups, such as states, and their rough positions.
+4.  **ggincerta** extends ggplot2 with layers and scales that show an estimate and its uncertainty on one map.
+:::
+
+::::::::: summary-side
+::::: summary-visuals
+::: summary-visual
+![](images/aus-hexmap-morph.gif){.summary-gif fig-alt="Animation: the 2025 Australian election map, mostly blue, morphs into its hex map, where red Labor seats fill most of the map, and back"}
+
+[**hexmap:** the 2025 Australian election, from geography to hex map]{.visual-cap}
+:::
+
+::: summary-visual
+![](images/ggincerta-displays.gif){.summary-gif fig-alt="Animation: women's internet use in the Lok Sabha constituencies of southern India in four displays of uncertainty, one after another: a bivariate map, where the estimate and its uncertainty share a colour grid; a value-suppressing map, where uncertain seats fade to grey; a pixel map, where they look speckled; and a hex map with pixels, where every seat is the same size and the speckled city seats of Bangalore and Chennai appear"}
+
+[**ggincerta:** women’s internet use in southern India, in each display of uncertainty]{.visual-cap}
+:::
+:::::
+
+::::: qr-block
+![](images/slides-qr.svg){.slides-qr fig-alt="QR code linking to emitanaka.org/slides/SARA2026"}
+
+:::: qr-text
+[emitanaka.org/slides/SARA2026](https://emitanaka.org/slides/SARA2026){target="_blank" rel="noopener noreferrer"}
+
+::: pkg-links
+[]{.fa-brands .fa-github aria-hidden="true"} [mitchelloharawild/hexmap](https://github.com/mitchelloharawild/hexmap){target="_blank" rel="noopener noreferrer"}
+
+[]{.fa-brands .fa-github aria-hidden="true"} [maggiexma/ggincerta](https://github.com/maggiexma/ggincerta){target="_blank" rel="noopener noreferrer"}
+
+[]{.fa-solid .fa-download aria-hidden="true"} [R code for the maps and plots](SARA2026-code.R){download="SARA2026-code.R"}
+:::
+::::
+:::::
+:::::::::
+:::::::::::

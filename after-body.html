@@ -1,0 +1,310 @@
+<script>
+    /* Explanation boxes tied to code steps.
+       A box such as  ::: {.anno data-cell="1" data-step="3" data-lines="2"}  explains
+       lines 2 of the slide's first code cell, and appears at step 3 of that cell's
+       code-line-numbers sequence (step 1 is the slide's start). With data-output="1"
+       it explains the printed output of cell 1, and appears with that output.
+       Each box gets a bracket on its lines and a connector, drawn from the rendered
+       text so that it follows the font.
+       A plot stack, from plot_steps() in code/setup.R, holds one plot per code step
+       (data-step) of the slide's first code cell: each plot shows from its step
+       until the next plot's step, and the last one stays.
+       On a slide with the class .output-before-all, the output of each code cell
+       appears before the last step of that cell, the one that shows all the code. */
+    (function () {
+      const NS = "http://www.w3.org/2000/svg";
+      const BOXES = ".anno[data-step], .anno[data-output]";
+
+      function el(name, attrs, parent) {
+        const e = document.createElementNS(NS, name);
+        for (const k in attrs) e.setAttribute(k, attrs[k]);
+        parent.appendChild(e);
+        return e;
+      }
+      const cellOf = (slide, box) =>
+        slide.querySelectorAll("div.sourceCode")[(+box.dataset.cell || 1) - 1];
+      const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+      // The printed output of a cell: the first output that follows it.
+      function outputOf(slide, cell) {
+        return Array.from(slide.querySelectorAll(".cell-output, .cell-output-display"))
+          .find((o) => after(cell, o));
+      }
+
+      // The fragment a box should appear with, or null to show it from the start.
+      function triggerOf(slide, box) {
+        const cell = cellOf(slide, box);
+        if (!cell) return null;
+        if (box.dataset.output) {
+          const out = outputOf(slide, cell);
+          return out ? out.closest(".fragment") : null;
+        }
+        const step = +box.dataset.step || 1;
+        const codes = cell.querySelectorAll("pre > code");
+        return step > 1 ? codes[step - 1] || null : null;
+      }
+
+      // Give every fragment on the slide an explicit index in page order, then give
+      // each box, and each plot of a plot stack, the index of the step it belongs to.
+      function syncFragments(slide) {
+        const boxes = Array.from(slide.querySelectorAll(BOXES));
+        const stacks = Array.from(slide.querySelectorAll(".plot-stack"));
+        const early = slide.classList.contains("output-before-all");
+        if (!boxes.length && !stacks.length && !early) return false;
+        const order = Array.from(slide.querySelectorAll(".fragment"))
+          .filter((f) => !boxes.includes(f) && !f.closest(".plot-stack"));
+        if (early) {
+          slide.querySelectorAll("div.sourceCode").forEach((cell) => {
+            const all = Array.from(cell.querySelectorAll("pre > code")).pop();
+            const out = outputOf(slide, cell), shown = out && out.closest(".fragment");
+            if (order.includes(all) && order.includes(shown)) {
+              order.splice(order.indexOf(shown), 1);
+              order.splice(order.indexOf(all), 0, shown);
+            }
+          });
+        }
+        order.forEach((f, i) => f.setAttribute("data-fragment-index", i));
+        stacks.forEach((stack) => syncStack(slide, stack));
+        boxes.forEach((box) => {
+          const t = triggerOf(slide, box);
+          if (t && t.hasAttribute("data-fragment-index")) {
+            box.classList.add("fragment");
+            box.setAttribute("data-fragment-index", t.getAttribute("data-fragment-index"));
+          } else {
+            box.classList.remove("fragment");
+            box.removeAttribute("data-fragment-index");
+          }
+        });
+        return true;
+      }
+
+      // A plot shows from its step: the plot is a fragment that fades in then. It
+      // hides at the next plot's step: its wrapper is a fragment that fades out then.
+      function syncStack(slide, stack) {
+        const cell = slide.querySelector("div.sourceCode");
+        const codes = cell ? cell.querySelectorAll("pre > code") : [];
+        const indexOf = (step) => {
+          const c = step > 1 ? codes[step - 1] : null;
+          return c && c.hasAttribute("data-fragment-index") ? c.getAttribute("data-fragment-index") : null;
+        };
+        const steps = Array.from(stack.querySelectorAll(":scope > .plot-step"));
+        steps.forEach((wrap, i) => {
+          const plot = wrap.querySelector(".plot-svg");
+          const show = indexOf(+wrap.dataset.step);
+          const hide = i + 1 < steps.length ? indexOf(+steps[i + 1].dataset.step) : null;
+          if (show !== null) {
+            plot.classList.add("fragment");
+            plot.setAttribute("data-fragment-index", show);
+          }
+          if (hide !== null) {
+            wrap.classList.add("fragment", "fade-out");
+            wrap.setAttribute("data-fragment-index", hide);
+          }
+        });
+      }
+
+      function draw(slide) {
+        const boxes = Array.from(slide.querySelectorAll(BOXES));
+        if (!boxes.length) return;
+        const frame = slide.getBoundingClientRect();
+        if (!frame.width) return;
+        const scale = frame.width / slide.offsetWidth;
+        const toSlide = (r) => ({
+          left: (r.left - frame.left) / scale, right: (r.right - frame.left) / scale,
+          top: (r.top - frame.top) / scale, bottom: (r.bottom - frame.top) / scale
+        });
+        const union = (a, b) => ({
+          left: Math.min(a.left, b.left), right: Math.max(a.right, b.right),
+          top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom)
+        });
+        const textRect = (node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rs = Array.from(range.getClientRects()).filter((q) => q.width > 0);
+          return rs.length ? rs.map(toSlide).reduce(union) : null;
+        };
+
+        const targets = boxes.map((box) => {
+          const cell = cellOf(slide, box);
+          if (!cell) return null;
+          if (box.dataset.output) {
+            const out = outputOf(slide, cell);
+            const code = out && out.querySelector("pre code");
+            return code ? textRect(code) : null;
+          }
+          const [from, to] = (box.dataset.lines || "1").split("-").map(Number);
+          const lines = cell.querySelectorAll("pre > code:first-child > span");
+          let r = null;
+          for (let i = from; i <= (to || from); i++) {
+            const t = lines[i - 1] && textRect(lines[i - 1]);
+            if (t) r = r ? union(r, t) : t;
+          }
+          return r;
+        });
+
+        boxes.forEach((box, k) => {
+          box.querySelectorAll("svg.anno-link").forEach((old) => old.remove());
+          const r = targets[k];
+          if (!r) return;
+          const a = toSlide(box.getBoundingClientRect());
+          const svg = el("svg", { class: "anno-link", width: slide.offsetWidth,
+                                  height: slide.offsetHeight, "aria-hidden": "true" }, box);
+          svg.style.left = -(a.left + box.clientLeft) + "px";
+          svg.style.top = -(a.top + box.clientTop) + "px";
+
+          const x = r.right + 16, top = r.top - 2, bottom = r.bottom + 2;
+          el("path", { class: "bracket", d: `M${x - 9} ${top} H${x} V${bottom} H${x - 9}` }, svg);
+          const sy = (top + bottom) / 2, ex = a.left, ey = (a.top + a.bottom) / 2;
+          const bend = Math.max(x + 20, ex - 200);
+          const mid = (bend + ex) / 2;
+          el("path", { class: "link",
+                       d: `M${x} ${sy} H${bend} C${mid} ${sy} ${mid} ${ey} ${ex} ${ey}` }, svg);
+          el("circle", { class: "dot", cx: ex, cy: ey, r: 6 }, svg);
+        });
+      }
+
+      function hook() {
+        const R = window.Reveal;
+        if (!R) return;
+        const start = () => {
+          let changed = false;
+          document.querySelectorAll(".reveal .slides section").forEach((s) => {
+            changed = syncFragments(s) || changed;
+          });
+          if (changed) {
+            const at = R.getIndices();
+            R.sync();
+            R.slide(at.h, at.v, at.f);
+          }
+          requestAnimationFrame(() => draw(R.getCurrentSlide()));
+        };
+        if (R.isReady()) start(); else R.on("ready", start);
+        R.on("slidechanged", (e) => requestAnimationFrame(() => draw(e.currentSlide)));
+        R.on("resize", () => requestAnimationFrame(() => draw(R.getCurrentSlide())));
+        document.addEventListener("deck-text-changed", () => draw(R.getCurrentSlide()));   // js/language-toggle.js
+        if (document.fonts) document.fonts.ready.then(() => draw(R.getCurrentSlide()));
+      }
+      if (document.readyState === "complete") hook(); else window.addEventListener("load", hook);
+    })();
+    </script>
+    <script>
+    /* Links from an argument in the code to the part of the plot it sets.
+       On a slide with plot_steps(), a <script type="application/json" class="plot-links">
+       lists them. Each link has
+         step   the code step it shows with, and only with that one
+         line   the line of the first code cell that has the argument
+         code   the argument, as written there
+         to     where it goes in that step's plot: a text of the plot, or "point" for the
+                leftmost point
+         edge   "above" to leave over the line instead of under it (optional)
+         lane   0, 1, 2: which upright to use between the code and the plot (optional)
+       Positions come from the rendered text, so the plots must be SVG. */
+    (function () {
+      const NS = "http://www.w3.org/2000/svg";
+      function el(name, attrs, parent) {
+        const e = document.createElementNS(NS, name);
+        for (const k in attrs) e.setAttribute(k, attrs[k]);
+        parent.appendChild(e);
+        return e;
+      }
+      const linksOf = (slide) => slide && slide.querySelector("script.plot-links");
+
+      // The part of a line that reads `code`, as a range.
+      function rangeOf(line, code) {
+        const from = line.textContent.indexOf(code);
+        if (from < 0) return null;
+        const range = document.createRange(), to = from + code.length;
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let at = 0, open = false;
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const end = at + n.data.length;
+          if (!open && from < end) { range.setStart(n, from - at); open = true; }
+          if (to <= end) { range.setEnd(n, to - at); return range; }
+          at = end;
+        }
+        return null;
+      }
+
+      function targetOf(plot, to) {
+        if (to !== "point")
+          return Array.from(plot.querySelectorAll("text")).find((t) => t.textContent.trim() === to);
+        return Array.from(plot.querySelectorAll("circle"))
+          .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+      }
+
+      function draw(slide) {
+        const spec = linksOf(slide);
+        if (!spec) return;
+        slide.querySelectorAll("svg.plot-link").forEach((old) => old.remove());
+        const frame = slide.getBoundingClientRect();
+        if (!frame.width) return;
+        const scale = frame.width / slide.offsetWidth;
+        const toSlide = (r) => ({
+          left: (r.left - frame.left) / scale, right: (r.right - frame.left) / scale,
+          top: (r.top - frame.top) / scale, bottom: (r.bottom - frame.top) / scale
+        });
+        const cell = slide.querySelector("div.sourceCode");
+        const lines = cell.querySelectorAll("pre > code:first-child > span");
+        const edge = toSlide(cell.getBoundingClientRect()).right;
+
+        JSON.parse(spec.textContent).forEach((link) => {
+          const plot = slide.querySelector(`.plot-step[data-step="${link.step}"] svg`);
+          const range = lines[link.line - 1] && rangeOf(lines[link.line - 1], link.code);
+          const target = plot && targetOf(plot, link.to);
+          if (!range || !target) { console.warn("plot-links: not found:", link.code, "to", link.to); return; }
+          const a = toSlide(range.getBoundingClientRect()), b = toSlide(target.getBoundingClientRect());
+          const svg = el("svg", { class: "anno-link plot-link", width: slide.offsetWidth,
+                                  height: slide.offsetHeight, "aria-hidden": "true",
+                                  "data-step": link.step }, slide);
+          const round = link.to === "point", pad = round ? 6 : 5;
+          const t = { left: b.left - (round ? pad : 13), right: b.right + pad, top: b.top - pad, bottom: b.bottom + pad };
+
+          // Along the argument, right to an upright, up or down it, and right to the target.
+          const y = link.edge === "above" ? a.top + 1 : a.bottom - 1;
+          const x = edge + 14 + 14 * (link.lane || 0), q = 8;
+          const room = Math.min(24, (t.bottom - t.top) / 2);
+          const ey = Math.min(Math.max(y, t.top + room), t.bottom - room);
+          const turn = Math.abs(ey - y) > 2 * q ? Math.sign(ey - y) : 0;
+          const d = turn
+            ? `M${a.left} ${y} H${x - q} Q${x} ${y} ${x} ${y + turn * q} V${ey - turn * q} Q${x} ${ey} ${x + q} ${ey} H${t.left}`
+            : `M${a.left} ${y} H${x} L${x + q} ${ey} H${t.left}`;
+          el("rect", { class: "token", x: a.left - 3, y: a.top + 1, width: a.right - a.left + 6,
+                       height: a.bottom - a.top - 2, rx: 4 }, svg);
+          el("path", { class: "halo", d: d.replace(/^M\S+/, `M${edge + 4}`) }, svg);
+          el("path", { class: "link", d }, svg);
+          el("rect", { class: "target", x: t.left, y: t.top, width: t.right - t.left,
+                       height: t.bottom - t.top, rx: round ? (t.right - t.left) / 2 : 8 }, svg);
+          el("circle", { class: "dot", cx: t.left, cy: ey, r: 6 }, svg);
+        });
+        show(slide);
+      }
+
+      // Only the links of the current code step.
+      function show(slide) {
+        if (!linksOf(slide)) return;
+        let step = 1;
+        slide.querySelector("div.sourceCode").querySelectorAll("pre > code").forEach((c, i) => {
+          if (c.classList.contains("fragment") && c.classList.contains("visible")) step = i + 1;
+        });
+        slide.querySelectorAll("svg.plot-link").forEach((s) =>
+          s.classList.toggle("on", +s.dataset.step === step));
+      }
+
+      function hook() {
+        const R = window.Reveal;
+        if (!R) return;
+        const redraw = () => requestAnimationFrame(() => draw(R.getCurrentSlide()));
+        const update = () => show(R.getCurrentSlide());
+        if (R.isReady()) redraw(); else R.on("ready", redraw);
+        R.on("slidechanged", redraw);
+        R.on("resize", redraw);
+        R.on("fragmentshown", update);
+        R.on("fragmenthidden", update);
+        document.addEventListener("deck-text-changed", redraw);   // js/language-toggle.js
+        if (document.fonts) document.fonts.ready.then(redraw);
+      }
+      if (document.readyState === "complete") hook(); else window.addEventListener("load", hook);
+    })();
+    </script>
+    <script src="js/hindi.js"></script>
+    <script src="js/language-toggle.js"></script>

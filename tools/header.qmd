@@ -1,0 +1,158 @@
+---
+title: "Visualising Spatial Data in R"
+subtitle: "![Australian National University](_extensions/anuopensci/anu-light/logo/ANU_Secondary_Horizontal_GoldBlack.png)"
+author:
+  - name: Emi Tanaka
+    affiliations: Australian National University
+date: 2026-12-25
+date-format: "Do MMMM YYYY [@ SARA, Online]"
+format:
+  anu-light-revealjs:
+    width: 1920
+    height: 1080
+    slide-number: true
+    menu: true
+    code-line-numbers: false
+    code-overflow: wrap
+    code-copy: false
+    fig-align: center
+    transition: none
+    footer: "Slides: [emitanaka.org/slides/SARA2026](https://emitanaka.org/slides/SARA2026){target=\"_blank\" rel=\"noopener noreferrer\"}"
+    css: [title-page.css, styles.css]
+    include-after-body: after-body.html
+    resources: [images/, js/, fonts/, SARA2026-code.R]
+title-slide-attributes:
+  data-background-color: "#f8f6ef"
+  data-background-image: images/title-choropleth.svg
+  data-background-size: cover
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+# Files that are not in data/ yet are downloaded from the slides' folder.
+slides_url <- "https://emitanaka.org/slides/SARA2026/"
+get_file <- function(file, url = paste0(slides_url, file)) {
+  dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+  if (!file.exists(file)) download.file(url, file, mode = "wb")
+}
+for (file in c(
+  "data/asia-land.gpkg",
+  "data/census-2011-districts.csv",
+  "data/india-districts.gpkg",
+  "data/india-outline.gpkg",
+  "data/india-quakes.csv",
+  "data/india-rivers.gpkg",
+  "data/india-states.gpkg",
+  "data/karnataka-subdistricts.gpkg",
+  "data/lok-sabha-2019.gpkg",
+  "data/lok-sabha-2024.gpkg",
+  "data/new-delhi-roads.gpkg",
+  "data/women-internet.csv",
+  "data/README.md"
+)) get_file(file)
+
+
+# ---- Setup: packages, colours, theme and shared data -------------------------------------
+
+suppressPackageStartupMessages({
+  library(sf)
+  library(ggplot2)
+  library(dplyr)
+  library(hexmap)
+  library(ggincerta)
+})
+
+options(width = 72, pillar.width = 72, pillar.min_title_chars = 6)
+
+ink <- "#203c34"
+cream <- "#f8f6ef"
+
+# ---- Theme --------------------------------------------------------------------
+theme_set(
+  theme_void(base_size = 17, base_family = "sans") +
+    theme(
+      text = element_text(colour = ink),
+      legend.title = element_text(face = "bold", size = rel(0.85), margin = margin(b = 8)),
+      legend.title.position = "top",
+      legend.text = element_text(size = rel(0.8)),
+      legend.key.height = unit(26, "pt"),
+      plot.title = element_text(face = "bold", size = rel(1), margin = margin(b = 8)),
+      plot.title.position = "plot",
+      strip.text = element_text(face = "bold", size = rel(0.95), margin = margin(4, 0, 8, 0)),
+      plot.margin = margin(4, 4, 4, 4)
+    )
+)
+base_fill <- "#e6e1d3"   # India's outline, under maps with gaps
+
+# ---- Legends for ggincerta at slide size --------------------------------------------
+# The value-suppressing and bivariate legends are sized by the legend keys.
+big_key <- theme(legend.key.width = unit(7, "cm"), legend.key.height = unit(7, "cm"))
+# ggincerta 0.2.2 puts these legends' titles right against their numbers. For these
+# slides only, wrap the two functions that place them, to leave a gap.
+local({
+  space <- function(x) unit(x, "mm")
+  place <- environment(GuideBivariate$compute_bivariate_layout)$f
+  GuideBivariate$compute_bivariate_layout <- function(self, params, elements) {
+    l <- place(self, params, elements)
+    l$label_gap <- l$label_gap + space(1.5)       # from the colours to the numbers
+    l$title_gap <- l$title_gap + space(3)         # from the numbers to the title
+    for (side in c("left_anno_w", "bottom_anno_h", "decor_w", "decor_h")) l[[side]] <- l[[side]] + space(4.5)
+    l
+  }
+  draw <- environment(GuideVSUP$draw_vsup_decor)$f
+  GuideVSUP$draw_vsup_decor <- function(self, ..., title_uncertainty = "Uncertainty") {
+    wedge <- draw(self, ..., title_uncertainty = title_uncertainty)
+    for (i in names(wedge$children)) {
+      if (identical(wedge$children[[i]]$label, title_uncertainty)) {
+        wedge$children[[i]]$x <- wedge$children[[i]]$x + space(8)
+      }
+    }
+    wedge
+  }
+})
+
+# ---- Data -----------------------------------------------------------------------
+# Albers equal-area projection for India (the slides define it again on screen).
+india_albers <- "+proj=aea +lat_0=20 +lon_0=80 +lat_1=12 +lat_2=28"
+
+# India's official outline (Survey of India) and the land around it (no borders).
+india <- read_sf("data/india-outline.gpkg")
+land <- read_sf("data/asia-land.gpkg")
+
+# One deck colour for each Australian state and territory (not the party colours).
+state_colours <- c(
+  NSW = "#203c34", VIC = "#8fb3a0", QLD = "#be830e", WA = "#4f7f6b",
+  SA = "#f1c56d", TAS = "#806423", ACT = "#c9604a", NT = "#d8cba8"
+)
+
+# ---- The 2025 Australian federal election: the opening example and the hex maps --
+# One row per electoral division (shipped with hexmap), with the winning party
+# grouped as Labor, the Coalition (Liberal, LNP and National) and others.
+party_colours <- c(Labor = "#e34948", Coalition = "#2a78d6", Other = "#eda100")
+party_labels <- c(Labor = "Labor", Coalition = "Coalition",
+                  Other = "Greens, independents\nand others")
+election <- aus_election_2025 |>
+  st_transform(9473) |>  # Australian Albers (GDA2020): equal area
+  mutate(party = case_when(
+    party == "ALP" ~ "Labor",
+    party %in% c("LP", "LNP", "NP") ~ "Coalition",
+    .default = "Other"
+  ))
+party_map <- function(x, legend = "bottom") {
+  ggplot(x) +
+    geom_sf(aes(fill = party), colour = "white", linewidth = 0.15) +
+    scale_fill_manual(values = party_colours, labels = party_labels,
+                      breaks = names(party_colours), name = NULL) +
+    coord_sf(datum = NA) +
+    theme(legend.position = legend, legend.text = element_text(size = rel(0.9)))
+}
+
+
+# Plots inlined as SVG, and the helpers for plots that build with the code.
+source("code/slide-helpers.R")
+source("code/08-hexmap-steps.R")
+```

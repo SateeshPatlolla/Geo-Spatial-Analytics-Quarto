@@ -1,0 +1,954 @@
+/* ==========================================================================
+   Visualising Spatial Data in R: deck design (loaded after the anu-light theme)
+   Green ink and ANU gold on a warm cream canvas, as in the other 2026 decks,
+   with dark green code panels and plots inlined as SVG in the Inter web font.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/Inter-latin-var.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Devanagari, for the Hindi text: the same family name, so it fills in wherever Inter is used.
+   Noto Sans Devanagari, SIL Open Font License. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/NotoSansDevanagari-var.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF;
+}
+
+:root {
+  --ink: #203c34;
+  --ink-soft: #44564d;
+  --muted: #5b6b63;
+  --gold: #be830e;
+  --gold-ink: #806423;
+  --gold-soft: #f4e8cf;
+  --gold-light: #f1c56d;
+  --cream: #f8f6ef;
+  --paper: #ffffff;
+  --line: #e7e0d0;
+  --code-bg: #1b302a;
+  --radius: 22px;
+  --shadow: 0 1px 2px rgba(32, 60, 52, 0.06), 0 14px 36px -18px rgba(32, 60, 52, 0.30);
+  --font: "Inter", "Aptos", "Helvetica Neue", Arial, sans-serif;
+  --mono: "Fira Code", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --labor: #e34948;
+  --coalition: #2a78d6;
+}
+
+/* ---------- Canvas and typography ------------------------------------------- */
+
+.reveal-viewport { background-color: var(--cream); }
+.reveal { font-family: var(--font); color: var(--ink); }
+.reveal .slides { text-align: left; }
+.reveal h1, .reveal h2, .reveal h3, .reveal h4 { font-family: var(--font); }
+.reveal strong { font-weight: 650; }
+.reveal p { line-height: 1.4; }
+.reveal a { color: var(--gold-ink); }
+
+.reveal .slides > section.slide:not(#title-slide) {
+  box-sizing: border-box;
+  padding: 30px 40px 0;
+  color: var(--ink);
+  font-size: 30px;
+}
+
+/* Slide heading: same size and place on every slide. */
+.reveal .slides > section.slide > h2 {
+  position: relative;
+  margin: 0 0 30px;
+  padding-top: 28px;
+  font-size: 58px;
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  color: var(--ink) !important;
+  text-wrap: balance;
+}
+.reveal .slides > section.slide > h2 code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--gold-soft);
+  padding: 0 0.18em;
+  border-radius: 10px;
+}
+
+/* Statement slides: the heading becomes a small eyebrow. */
+.reveal .slides > section.statement-slide > h2 {
+  margin-bottom: 30px;
+  padding-top: 28px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-ink) !important;
+}
+
+/* Inline code in text. */
+.reveal p code, .reveal li code, .reveal td code, .reveal .code-note code,
+.reveal .slide-note code, .reveal .outline-desc code, .reveal .part-sub code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  color: var(--ink);
+  background: #ebe6d8;
+  padding: 0.05em 0.28em;
+  border-radius: 6px;
+}
+
+/* ---------- Shared building blocks ------------------------------------------- */
+
+.reveal .eyebrow {
+  display: block;
+  margin: 0 0 14px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gold-ink);
+}
+
+.reveal mark, .reveal .mark {
+  padding: 0 0.08em;
+  background: linear-gradient(transparent 58%, var(--gold-soft) 58%);
+  color: inherit;
+}
+
+.reveal .slide-note {
+  display: block;
+  margin: 18px 0 0;
+  font-size: 22px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.reveal .slide-note.big { font-size: 27px; color: var(--ink-soft); }
+.reveal .slide-note strong { color: var(--ink); }
+
+.reveal .code-note {
+  margin: 18px 0 0;
+  padding: 16px 24px;
+  border-left: 6px solid var(--gold);
+  border-radius: 0 14px 14px 0;
+  background: var(--paper);
+  font-size: 25px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  box-shadow: var(--shadow);
+}
+.reveal .code-note p { margin: 0; }
+
+.reveal .insight {
+  margin: 22px 0 0;
+  padding: 20px 30px;
+  border-radius: 18px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 28px;
+  line-height: 1.4;
+}
+.reveal .insight p { margin: 0; }
+.reveal .insight strong { color: var(--gold-light); }
+
+.reveal .statement-line {
+  display: block;
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 40px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.reveal .statement-line strong { color: var(--labor); }
+
+/* Every card shares one surface treatment. */
+.reveal .outline-item,
+.reveal .pkg-card,
+.reveal .anno,
+.reveal .step,
+.reveal .figure-card,
+.reveal .result-card,
+.reveal .vt-caption {
+  box-sizing: border-box;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+/* ---------- Code and output ----------------------------------------------------- */
+
+.reveal div.sourceCode {
+  margin: 0 0 16px;
+  border: none;
+  border-radius: 18px;
+  background: var(--code-bg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.reveal div.sourceCode pre,
+.reveal pre.sourceCode {
+  margin: 0;
+  box-shadow: none;
+  background: transparent;
+  width: 100%;
+}
+.reveal div.sourceCode pre code,
+.reveal pre.sourceCode code {
+  display: block;
+  box-sizing: border-box;
+  max-height: none;
+  padding: 22px 28px;
+  background: transparent !important;
+  font-family: var(--mono);
+  font-size: 24px;
+  line-height: 1.5;
+  color: #eef2ec;
+  white-space: pre;
+}
+/* Code steps highlight one part at a time (code-line-numbers: "1|2|..."); keep
+   the panel free of the line-number gutter that Quarto adds with them. */
+.reveal pre.numberSource { margin-left: 0; padding-left: 0; border-left: none; }
+.reveal div.sourceCode pre.numberSource code > span { left: 0; }
+.reveal pre.numberSource code > span > a:first-child::before { content: none; }
+/* Each step is a copy of the code laid over the last, so it needs the panel colour. */
+.reveal div.sourceCode pre.numberSource code { background: var(--code-bg) !important; }
+/* Show R's operators as typed (<- and |>), not as ligature arrows. */
+.reveal code, .reveal pre {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+.reveal div.sourceCode code span { color: #eef2ec; }
+.reveal div.sourceCode code span.fu { color: #f1c56d; }
+.reveal div.sourceCode code span.st,
+.reveal div.sourceCode code span.ch,
+.reveal div.sourceCode code span.vs { color: #b5dca4; }
+.reveal div.sourceCode code span.dv,
+.reveal div.sourceCode code span.fl,
+.reveal div.sourceCode code span.cn,
+.reveal div.sourceCode code span.bn { color: #f6a98d; }
+.reveal div.sourceCode code span.co { color: #93aa9f; font-style: italic; }
+.reveal div.sourceCode code span.kw,
+.reveal div.sourceCode code span.cf { color: #8fd3c7; }
+.reveal div.sourceCode code span.op,
+.reveal div.sourceCode code span.ot,
+.reveal div.sourceCode code span.sc { color: #c5d3ca; }
+.reveal div.sourceCode code span.at { color: #a9cbe8; }
+.reveal div.sourceCode code span.va { color: #eef2ec; }
+
+/* Printed output: a paper card under the code. */
+.reveal .cell-output-stdout pre,
+.reveal .cell-output pre {
+  margin: 0 0 12px;
+  width: 100%;
+  box-shadow: none;
+}
+.reveal .cell-output-stdout pre code,
+.reveal .cell-output pre code {
+  display: block;
+  box-sizing: border-box;
+  max-height: none;
+  padding: 16px 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper) !important;
+  font-family: var(--mono);
+  font-size: 19px;
+  line-height: 1.4;
+  color: var(--ink);
+  white-space: pre;
+  overflow: hidden;
+}
+
+/* output-location: column puts the code on the left and the output on the right. */
+.reveal .cell.column-output-location {
+  display: flex;
+  gap: 44px;
+  align-items: center;
+}
+.reveal .cell.column-output-location > .column:first-child { flex: 0 0 47%; width: 47% !important; }
+.reveal .cell.column-output-location > .column:last-child { flex: 1 1 auto; width: auto !important; min-width: 0; }
+/* Quarto paints column code white; keep the dark panel. */
+.reveal .cell.column-output-location > .column:first-child div.sourceCode {
+  height: auto;
+  background: var(--code-bg);
+}
+
+/* Plots are inline SVGs, scaled to their column. */
+.reveal .plot-svg { margin: 0; }
+.reveal .plot-svg svg,
+.reveal .plot-svg img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 830px;
+  margin: 0 auto;
+}
+.reveal .cell-output-display { margin: 0; }
+
+/* Columns made in markdown. */
+.reveal .columns { display: flex; gap: 44px; align-items: flex-start; }
+.reveal .columns > .column { box-sizing: border-box; }
+
+/* ---------- Opening question ------------------------------------------------------ */
+
+#hook .hook-layout {
+  display: grid;
+  grid-template-columns: 1020px minmax(0, 1fr);
+  column-gap: 60px;
+  align-items: center;
+  margin-top: -10px;
+}
+#hook .hook-side { font-size: 34px; line-height: 1.4; }
+#hook .hook-side p { margin: 0 0 30px; }
+#hook .hook-side .eyebrow { font-size: 31px; letter-spacing: 0.06em; margin-bottom: 22px; }
+#hook .result-card { padding: 26px 34px; }
+#hook .result-card p { margin: 6px 0; font-size: 32px; display: flex; align-items: baseline; gap: 22px; }
+#hook .result-text strong { font-weight: 650; }
+#hook .big-number {
+  display: inline-block;
+  min-width: 120px;
+  font-size: 92px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+#hook .big-number.labor { color: var(--labor); }
+#hook .big-number.coalition { color: var(--coalition); }
+
+/* ---------- Outline ------------------------------------------------------------------ */
+
+#outline .route-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 4px;
+  overflow: visible;
+  font-family: var(--font);
+}
+#outline .route-map .route-casing { fill: none; stroke: var(--cream); stroke-width: 18; stroke-linecap: round; }
+#outline .route-map .route { fill: none; stroke: var(--gold); stroke-width: 8; stroke-linecap: round; stroke-dasharray: 1 20; }
+#outline .route-map .start { fill: var(--cream); stroke: var(--ink); stroke-width: 6; }
+#outline .route-map .pin { fill: var(--ink); stroke: var(--cream); stroke-width: 5; }
+#outline .route-map .pin-num { fill: var(--gold-light); font-size: 48px; font-weight: 750; text-anchor: middle; dominant-baseline: central; }
+#outline .route-map .stop-eyebrow { fill: var(--gold-ink); font-size: 22px; font-weight: 700; letter-spacing: 0.14em; text-anchor: middle; }
+#outline .route-map .stop-title { fill: var(--ink); font-size: 50px; font-weight: 700; letter-spacing: -0.02em; text-anchor: middle; }
+#outline .route-map .stop-eyebrow,
+#outline .route-map .stop-title { paint-order: stroke; stroke: var(--cream); stroke-width: 12px; stroke-linejoin: round; }
+#outline .route-map .compass circle { fill: var(--cream); stroke: #d8cfb8; stroke-width: 2; }
+#outline .route-map .compass path { fill: var(--ink); }
+#outline .route-map .compass .compass-s { fill: #c9bfa6; }
+#outline .route-map .compass text { fill: var(--ink); font-size: 26px; font-weight: 700; text-anchor: middle; }
+#outline .route-map .scale .dark { fill: var(--ink); }
+#outline .route-map .scale .light { fill: var(--cream); stroke: var(--ink); stroke-width: 2; }
+#outline .route-map .scale text { fill: var(--muted); font-size: 20px; text-anchor: middle; paint-order: stroke; stroke: var(--cream); stroke-width: 8px; }
+#outline .slide-note { margin-top: 22px; font-size: 24px; }
+
+/* ---------- Part openers -------------------------------------------------------------- */
+
+.part-slide .part-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 800px;
+  align-items: center;
+  column-gap: 60px;
+  height: 860px;
+}
+.part-slide .part-message {
+  font-size: 104px;
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.045em;
+  color: var(--ink);
+}
+.part-slide .part-message p { margin: 0; }
+.part-slide .part-sub {
+  display: block;
+  margin-top: 36px;
+  font-size: 38px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--ink-soft);
+}
+.part-slide .part-sub strong { color: var(--gold-ink); }
+.part-slide .part-image {
+  display: block;
+  width: 760px;
+  height: auto;
+  max-width: none;
+  max-height: 820px;
+  margin: 0 auto;
+}
+.part-slide .part-image-narrow { width: 640px; border-radius: 26px; box-shadow: var(--shadow); }
+.part-slide .part-image-tall { width: auto; height: 820px; }
+.part-slide .part-image-wide { width: 800px; }
+.part-slide .part-layout p { margin: 0; }
+
+/* ---------- Geometries: point, line and polygon (#vector-types) ------------------------- */
+
+#vector-types .vt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 30px;
+  margin-top: 10px;
+}
+#vector-types .vt-col { display: flex; flex-direction: column; }
+#vector-types .vt-col .plot-svg svg { border-radius: var(--radius) var(--radius) 0 0; }
+#vector-types .vt-caption {
+  flex: 1;
+  padding: 22px 30px;
+  font-size: 26px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+#vector-types .vt-caption p { margin: 0; }
+#vector-types .vt-caption .eyebrow { margin-bottom: 8px; }
+/* One click: a gold outline and tag pick out polygons, the focus of the talk, and the
+   points and lines fade. */
+#vector-types .vt-col { position: relative; transition: opacity 0.45s ease; }
+#vector-types .vt-focus::after {
+  content: ""; position: absolute; inset: -10px; z-index: 3; pointer-events: none;
+  border: 4px solid var(--gold); border-radius: calc(var(--radius) + 10px);
+  opacity: 0; transition: opacity 0.45s ease;
+}
+#vector-types .vt-focus > p:has(.vt-focus-tag) { position: absolute; top: 18px; right: 18px; margin: 0; z-index: 4; }
+#vector-types .vt-focus-tag {
+  display: inline-block; padding: 6px 16px; border-radius: 999px;
+  background: var(--gold); color: #fff; font-size: 21px; font-weight: 700; letter-spacing: 0.01em;
+}
+#vector-types:has(.vt-focus-tag.visible) .vt-focus::after { opacity: 1; }
+#vector-types:has(.vt-focus-tag.visible) .vt-col:not(.vt-focus) { opacity: 0.22; }
+
+/* Two maps side by side need a wider output column. */
+#two-maps .build > .build-code { flex-basis: 44%; }
+
+/* ---------- File formats ---------------------------------------------------------------- */
+
+#file-types .format-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--font);
+  overflow: visible;
+}
+#file-types .format-map .waterline { fill: none; stroke-linejoin: round; }
+#file-types .format-map .w1 { stroke: #d3e4e8; stroke-width: 44; }
+#file-types .format-map .w2 { stroke: var(--cream); stroke-width: 36; }
+#file-types .format-map .w3 { stroke: #d3e4e8; stroke-width: 24; }
+#file-types .format-map .w4 { stroke: var(--cream); stroke-width: 16; }
+#file-types .format-map .region { stroke: none; }
+#file-types .format-map .shp,
+#file-types .format-map .csv { fill: #f1e8d0; }
+#file-types .format-map .gpkg { fill: #dde8dc; }
+#file-types .format-map .geojson,
+#file-types .format-map .kml { fill: #f4e3bd; }
+#file-types .format-map .parquet { fill: #f1ddcf; }
+#file-types .format-map .border-halo { fill: none; stroke: rgba(255, 255, 255, 0.75); stroke-width: 8; stroke-linejoin: round; }
+#file-types .format-map .border { fill: none; stroke: #8a8f80; stroke-width: 2.4; stroke-dasharray: 12 7; stroke-linejoin: round; }
+#file-types .format-map .coast { fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+#file-types .format-map text { text-anchor: middle; }
+#file-types .format-map .name { fill: var(--gold-ink); font-size: 22px; font-weight: 700; letter-spacing: 0.16em; }
+#file-types .format-map .ext { fill: var(--ink); font-family: var(--mono); font-size: 54px; font-weight: 600; }
+#file-types .format-map .desc { fill: var(--ink-soft); font-size: 27px; }
+#file-types .format-map a.spec .ext { text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: 3px; text-underline-offset: 10px; }
+#file-types .format-map .code { font-family: var(--mono); font-size: 24px; fill: var(--ink); }
+
+/* ---------- The sf package: text beside a system diagram ------------------------------ */
+
+#sf-package .sfpkg-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+  gap: 56px;
+  align-items: center;
+}
+#sf-package .sfpkg-text p { margin: 0 0 24px; font-size: 30px; line-height: 1.45; color: var(--ink-soft); }
+#sf-package .sfpkg-text ul { margin: 0 0 24px; padding-left: 1.1em; }
+#sf-package .sfpkg-text li { margin: 0 0 16px; font-size: 30px; line-height: 1.45; color: var(--ink-soft); }
+#sf-package .sfpkg-text li::marker { color: var(--gold); }
+#sf-package .sfpkg-text strong { color: var(--ink); }
+#sf-package .sfpkg-text div.sourceCode { margin-top: 8px; }
+#sf-package .sf-stack { display: flex; flex-direction: column; gap: 18px; }
+#sf-package .sf-stack p { margin: 0; }
+#sf-package .corner-logo { position: absolute; top: 24px; right: 22px; width: 160px; height: auto; margin: 0; }
+#sf-package .stack-label { display: block; }
+#sf-package .sf-system { display: block; width: 100%; height: auto; overflow: visible; }
+#sf-package .sf-system .pkg { fill: var(--ink); }
+#sf-package .sf-system .pkg-name { fill: var(--cream); font-family: var(--mono); font-size: 46px; font-weight: 700; }
+#sf-package .sf-system .pkg-layer,
+#sf-package .sf-system .layer { font-size: 20px; font-weight: 700; letter-spacing: 0.16em; }
+#sf-package .sf-system .pkg-layer { fill: var(--gold-light); }
+#sf-package .sf-system .layer { fill: var(--gold-ink); }
+#sf-package .sf-system .port { fill: #2f5047; stroke: rgba(248, 246, 239, 0.18); stroke-width: 1.5; }
+#sf-package .sf-system .fn { fill: var(--cream); font-family: var(--mono); font-size: 20px; }
+#sf-package .sf-system .wire { stroke: var(--gold); stroke-width: 4; }
+#sf-package .sf-system .arrowhead { fill: var(--gold); }
+#sf-package .sf-system .socket { fill: var(--gold); stroke: var(--ink); stroke-width: 3; }
+#sf-package .sf-system .group { fill: rgba(231, 224, 208, 0.35); stroke: #8a8f80; stroke-width: 2.4; stroke-dasharray: 12 7; }
+#sf-package .sf-system .lib-box { fill: var(--paper); stroke: var(--line); stroke-width: 1.5; }
+#sf-package .sf-system .cap { fill: none; stroke: var(--gold); stroke-width: 6; }
+#sf-package .sf-system .lib-name { fill: var(--ink); font-size: 32px; font-weight: 700; }
+#sf-package .sf-system .lib-role { fill: var(--ink-soft); font-size: 23px; }
+
+/* ---------- Annotations beside code ---------------------------------------------------- */
+
+.reveal .anno-column { display: flex; flex-direction: column; gap: 20px; }
+.reveal .anno {
+  padding: 20px 26px;
+  border-left: 6px solid var(--gold);
+  font-size: 25px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.reveal .anno p { margin: 0; }
+.reveal .anno strong { color: var(--ink); }
+
+/* ---------- Package cards --------------------------------------------------------------- */
+
+#boundaries .pkg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 20px;
+}
+#boundaries .pkg-card {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  column-gap: 22px;
+  align-items: center;
+  padding: 22px 24px;
+}
+#boundaries .pkg-card .pkg-map { display: block; width: 250px; height: 250px; margin: 0; }
+#boundaries .pkg-card p { margin: 0; }
+#boundaries .pkg-card strong { display: block; font-size: 30px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+#boundaries .pkg-card strong a { text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+#boundaries .pkg-desc strong { display: inline; font-size: inherit; font-weight: 650; color: var(--ink); }
+#boundaries .pkg-desc { display: block; margin-top: 10px; font-size: 21px; line-height: 1.4; color: var(--ink-soft); }
+#boundaries .pkg-shown { display: block; margin-top: 10px; font-size: 17px; font-weight: 600; letter-spacing: 0.04em; color: var(--gold-ink); }
+#boundaries .insight { margin-top: 34px; }
+
+
+.reveal .figure-card { padding: 18px; }
+.reveal .figure-card p { margin: 0; }
+.reveal .figure-card img { display: block; width: 100%; height: auto; max-height: 760px; object-fit: contain; margin: 0 auto; }
+.reveal .figure-credit { display: block; margin-top: 12px; font-size: 20px; color: var(--muted); }
+
+/* ---------- ggincerta ------------------------------------------------------------------- */
+
+/* Who made it and how to cite it, at the foot of the slide. */
+.reveal .slide-footnote {
+  position: absolute;
+  left: 40px;
+  right: 200px;
+  bottom: 46px;
+  padding-top: 14px;
+  border-top: 2px solid var(--line);
+  font-size: 21px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.reveal .slide-footnote p { margin: 0; }
+.reveal .slide-footnote strong { color: var(--ink); }
+.reveal .slide-footnote a { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+
+
+/* ---------- Take-home messages ---------------------------------------------------------------- */
+
+#summary .summary-layout {
+  display: grid;
+  grid-template-columns: 590px minmax(0, 1fr);
+  column-gap: 50px;
+  align-items: stretch;
+  margin-top: 26px;
+}
+/* The points spread down the left column, to the bottom of the QR code on the right. */
+#summary .summary-points ol {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: msg;
+}
+#summary .summary-points li {
+  position: relative;
+  margin: 0;
+  padding: 3px 0 0 76px;
+  color: var(--ink-soft);
+  font-size: 34px;
+  line-height: 1.4;
+  counter-increment: msg;
+}
+#summary .summary-points li::before {
+  content: counter(msg);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--gold-light);
+  font-size: 27px;
+  font-weight: 750;
+}
+#summary .summary-points li strong { font-weight: 750; color: var(--ink); }
+#summary .summary-visuals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+#summary .summary-visual p { margin: 0; }
+#summary .summary-visual .summary-gif,
+#summary .summary-visual .plot-svg svg {
+  display: block;
+  width: 100%;
+  height: 588px;
+  max-height: none;
+  object-fit: contain;
+  margin: 0;
+}
+#summary .visual-cap { display: block; text-wrap: balance; margin-top: 10px; font-size: 20px; line-height: 1.4; text-align: center; color: var(--muted); }
+#summary .visual-cap strong { color: var(--ink); font-family: var(--mono); font-weight: 600; }
+#summary .qr-block {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  column-gap: 30px;
+  align-items: center;
+  margin-top: 24px;
+  font-size: 24px;
+}
+#summary .qr-block p { margin: 0 0 10px; }
+#summary .slides-qr {
+  display: block;
+  width: 180px;
+  height: 180px;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+}
+#summary .pkg-links { margin-top: 14px; text-align: left; font-family: var(--mono); font-size: 21px; }
+#summary .pkg-links p { margin: 0 0 8px; }
+#summary .pkg-links .fa-brands, #summary .pkg-links .fa-solid { margin-right: 8px; color: var(--ink); }
+
+/* ---------- Widgets ------------------------------------------------------------------------- */
+
+.reveal .girafe_container_std { width: 100%; }
+#hexmap-linked .cell-output-display { width: 100%; }
+#hexmap-linked .slide-note { display: block; margin-top: -34px; }   /* clear of the footer */
+
+/* ---------- sf slide: annotations joined to the printout ------------------------------- */
+
+/* Connectors from a box to the code or printout it explains (anno-links.html and
+   the sf slide's script draw them inside each box, so they appear with it). */
+.reveal .anno { position: relative; }
+.reveal svg.anno-link { position: absolute; overflow: visible; pointer-events: none; }
+.reveal svg.anno-link .link { fill: none; stroke: var(--gold); stroke-width: 3; }
+.reveal svg.anno-link .dot { fill: var(--gold); }
+.reveal svg.anno-link .bracket { fill: none; stroke: var(--gold); stroke-width: 3; stroke-linejoin: round; }
+.reveal svg.anno-link .target { fill: rgba(190, 131, 14, 0.10); stroke: var(--gold); stroke-width: 2.5; }
+/* From an argument to what it sets in the plot; each shows with its code step. */
+.reveal svg.plot-link { left: 0; top: 0; opacity: 0; transition: opacity 0.2s ease; }
+.reveal svg.plot-link.on { opacity: 1; }
+.reveal svg.plot-link .token { fill: rgba(241, 197, 109, 0.22); }
+.reveal svg.plot-link .halo { fill: none; stroke: var(--cream, #f8f6ef); stroke-width: 11; }
+/* Sit the boxes beside the printout they point to, not beside the code. */
+#sf .anno-column { margin-top: 120px; }
+/* A warning below the explanations (#join). */
+#join .join-check { display: grid; grid-template-columns: auto 1fr; column-gap: 20px; align-items: start; padding: 20px 26px; border: 2px solid #a8241a; border-radius: 16px; background: #f9e6e0; font-size: 26px; line-height: 1.4; color: var(--ink); }
+#join .join-check p { margin: 0; }
+#join .join-check .fa-solid, #join .join-check strong { color: #a8241a; }
+#join .join-check .fa-solid { font-size: 34px; line-height: 38px; }
+
+/* ---------- Where each data file was downloaded from ------------------------------------ */
+
+.reveal .file-source { margin-top: 14px; font-size: 20px; line-height: 1.45; color: var(--muted); }
+.reveal .file-source p { margin: 0; }
+.reveal .file-source strong { color: var(--ink-soft); }
+.reveal .file-source code { font-size: 18px; }
+.reveal .file-source a,
+.reveal .vt-source a { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+#vector-types .vt-source { display: block; margin-top: 8px; font-size: 20px; color: var(--muted); }
+
+/* ---------- Joining tables with dplyr (#join-demo) --------------------------------------- */
+/* Two small tables above the results of two joins, made by demo_table() in code/setup.R. */
+#join-demo .build { align-items: flex-start; margin-top: 10px; margin-bottom: 34px; }
+#join-demo .build > .build-code { flex-basis: 45%; }
+#join-demo .demo-tables { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 44px; row-gap: 34px; }
+#join-demo .demo-head { margin: 0 0 10px; font-size: 27px; font-weight: 700; }
+#join-demo .demo-head code { padding: 0; background: none; color: var(--gold-ink); }
+#join-demo .demo-table { width: 100%; margin: 0; border-collapse: separate; border-spacing: 0; border-radius: var(--radius); overflow: hidden; background: var(--paper); box-shadow: var(--shadow); font-family: var(--mono); font-size: 23px; }
+#join-demo .demo-table th, #join-demo .demo-table td { padding: 10px 16px; border: none; border-bottom: 1px solid var(--line); color: var(--ink); text-align: left; white-space: nowrap; }
+#join-demo .demo-table tr:last-child td { border-bottom: none; }
+#join-demo .demo-table .num { text-align: right; }
+#join-demo .demo-table th:first-child, #join-demo .demo-table td.key { background: var(--gold-soft); color: var(--muted); }
+#join-demo .demo-table th:first-child, #join-demo .demo-table td.matched { color: var(--gold-ink); font-weight: 700; }
+#join-demo .demo-table td.missing { background: #f6ddd6; color: #a8241a; font-weight: 700; }
+#join-demo .demo-cap { margin: 12px 0 0; font-size: 23px; line-height: 1.4; color: var(--ink-soft); }
+#join-demo .demo-cap strong { color: var(--ink); }
+
+/* ---------- Join collected data to boundaries ------------------------------------------ */
+
+#join-idea .join-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1.3fr) 56px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  margin-top: 40px;
+}
+/* Heading, then a fixed-height row for the map or table, then the caption, so the
+   three panels line up. */
+#join-idea .join-panel {
+  display: grid;
+  grid-template-rows: auto 560px auto;
+  justify-items: center;
+  align-items: center;
+  text-align: center;
+}
+#join-idea .join-panel > p { margin: 0; }
+#join-idea .join-panel .eyebrow { display: block; margin-bottom: 6px; }
+#join-idea .join-panel .plot-svg svg { width: auto; height: 540px; max-height: 540px; }
+#join-idea .join-op { align-self: center; font-size: 76px; font-weight: 300; line-height: 1; color: var(--gold); text-align: center; }
+#join-idea .join-op p { margin: 0; }
+#join-idea .join-cap { display: block; margin-top: 14px; font-size: 24px; line-height: 1.4; color: var(--ink-soft); }
+#join-idea table {
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-family: var(--mono);
+  font-size: 22px;
+}
+#join-idea table th,
+#join-idea table td { white-space: nowrap; padding: 12px 18px; border: none; border-bottom: 1px solid var(--line); color: var(--ink); }
+#join-idea table th { font-weight: 700; }
+#join-idea table tr:last-child td { border-bottom: none; }
+#join-idea table th:first-child,
+#join-idea table td:first-child { background: var(--gold-soft); color: var(--gold-ink); font-weight: 700; }
+
+/* ---------- CRS in numbers (#crs-numbers) -------------------------------------------------
+   Panels side by side, each appearing with its code line (plots_at_steps() in
+   code/setup.R). */
+.reveal .step-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 40px; }
+#crs-numbers .crs-top { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 48px; align-items: center; margin-top: 4px; }
+#crs-numbers .crs-top div.sourceCode { margin: 0; }
+#crs-numbers .crs-lead { display: block; font-size: 27px; line-height: 1.4; color: var(--ink-soft); }
+#crs-numbers .crs-lead strong { color: var(--ink); }
+#crs-numbers .crs-row { margin-top: 24px; }
+.reveal .crs-row .plot-svg svg { width: auto; max-width: 100%; height: 550px; margin: 0; overflow: visible; }
+
+/* Four hex layouts, each with its line of code, and one key of the states below (#hexmap-layouts). */
+.reveal .step-row.layout-row { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 26px; margin-top: 26px; }
+.reveal .layout-row .plot-svg svg { display: block; width: 100%; height: auto; margin: 0; }
+#hexmap-layouts .state-key { display: flex; justify-content: center; align-items: center; gap: 34px; margin: 30px 0 0; font-size: 23px; color: var(--ink); }
+#hexmap-layouts .state-key span { display: inline-flex; align-items: center; gap: 11px; }
+#hexmap-layouts .state-key i { width: 22px; height: 28px; }
+
+/* ---------- Why so many CRSs ------------------------------------------------------------ */
+
+#crs-why .crs-lead { display: block; margin-top: 4px; font-size: 27px; line-height: 1.4; color: var(--ink-soft); }
+#crs-why .crs-lead strong { color: var(--ink); }
+/* The lumpy Earth to a flat map (js/crs-globe.js): a canvas, a stage control and captions */
+#crs-why .globe-stage { position: relative; margin-top: 4px; }
+#crs-why .globe-canvas { display: block; width: 100%; height: 640px; }
+#crs-why .globe-legend {
+  position: absolute; left: 40px; top: 50%; transform: translateY(-50%); width: 250px;
+  font-size: 20px; line-height: 1.3; color: var(--ink-soft); pointer-events: none;
+}
+#crs-why .globe-legend-title { margin-bottom: 8px; font-weight: 650; color: var(--ink); }
+#crs-why .globe-legend-bar {
+  height: 16px; border-radius: 8px; border: 1px solid rgba(32, 60, 52, 0.15);
+  background: linear-gradient(90deg, rgb(29, 90, 115), rgb(111, 160, 178) 25%,
+              rgb(238, 240, 228) 50%, rgb(230, 187, 99) 75%, rgb(169, 98, 12));
+}
+#crs-why .globe-legend-labels { display: flex; justify-content: space-between; margin-top: 6px; font-variant-numeric: tabular-nums; }
+#crs-why .globe-legend-note { margin-top: 2px; font-size: 18px; color: var(--muted); text-align: center; }
+#crs-why .globe-controls {
+  display: grid; grid-template-columns: 860px minmax(0, 1fr); gap: 80px;
+  align-items: start; margin-top: 8px; padding: 0 0 0 70px;
+}
+#crs-why .globe-track { position: relative; height: 80px; cursor: pointer; touch-action: none; user-select: none; }
+#crs-why .globe-rail { position: absolute; left: 0; right: 0; top: 14px; height: 6px; border-radius: 3px; background: var(--line); }
+#crs-why .globe-rail-fill { width: 0; height: 100%; border-radius: 3px; background: var(--gold); }
+#crs-why .globe-stop {
+  position: absolute; top: 0; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 22px; line-height: 1.2; white-space: nowrap; color: var(--muted);
+}
+#crs-why .globe-stop .dot {
+  width: 20px; height: 20px; margin-top: 7px; box-sizing: border-box; border-radius: 50%;
+  background: var(--paper); border: 3px solid var(--line);
+}
+#crs-why .globe-stop.map-stop { font-size: 18px; }
+#crs-why .globe-stop.map-stop .dot { width: 16px; height: 16px; margin-top: 9px; margin-bottom: 2px; }
+#crs-why .globe-stop.active { color: var(--ink); font-weight: 650; }
+#crs-why .globe-stop.active .dot { border-color: var(--gold); }
+#crs-why .globe-handle {
+  position: absolute; left: 0; top: 17px; width: 32px; height: 32px; margin: -16px 0 0 -16px;
+  box-sizing: border-box; border-radius: 50%; background: var(--gold); border: 5px solid var(--paper);
+  box-shadow: 0 0 0 1px rgba(190, 131, 14, 0.5), 0 4px 12px -4px rgba(32, 60, 52, 0.45); cursor: grab;
+}
+#crs-why .globe-track.dragging .globe-handle { cursor: grabbing; }
+#crs-why .globe-captions { display: grid; }
+#crs-why .globe-caption {
+  grid-area: 1 / 1; margin: 0; font-size: 24px; line-height: 1.4; color: var(--ink-soft);
+  opacity: 0; transition: opacity 0.3s;
+}
+#crs-why .globe-caption.active { opacity: 1; }
+#crs-why .globe-caption strong { color: var(--ink); }
+#crs-why .globe-step { display: none; }
+
+/* ---------- Plots that build up with the code --------------------------------------------- */
+
+/* Code on the left, and on the right one plot per code step, stacked in the same
+   place (see plot_steps() in code/setup.R). */
+.reveal .build { display: flex; gap: 44px; align-items: flex-start; }
+.reveal .build > .build-code { flex: 0 0 47%; min-width: 0; }
+.reveal .build > .build-plot { flex: 1 1 auto; min-width: 0; }
+.reveal #ggplot-demo .build > .build-code { flex-basis: 49.5%; }   /* room for its longest line */
+.reveal .plot-stack { display: grid; }
+.reveal .plot-stack > .plot-step { grid-area: 1 / 1; min-width: 0; }
+.reveal .plot-stack .fragment { transition: opacity 0.2s ease; }
+/* A shorter plot when a note follows, so the note clears the footer. */
+.reveal .build:has(~ .code-note) .plot-svg svg { max-height: 760px; }
+
+/* ---------- Footer: the link to the slides, on every slide ---------------------------------- */
+/* Centred, clear of the menu button (bottom left) and the slide number (bottom right).
+   More specific than Quarto's footer.css, which loads later. */
+
+.reveal .footer.footer-default {
+  bottom: 14px;
+  font-size: 19px;
+  line-height: 1.2;
+  color: var(--muted);
+}
+.reveal .footer.footer-default a {
+  color: var(--muted) !important;
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+  text-underline-offset: 3px;
+}
+
+/* ---------- Spatial coordinates and dimension (#spaces) ----------------------------------- */
+#spaces .space-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 60px; margin-top: 4px; }
+#spaces .space-group > p:first-child { margin: 0 0 6px; }
+#spaces .space-group .eyebrow { padding-top: 12px; border-top: 3px solid var(--gold); }
+#spaces .space-cards { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
+#spaces .space-card { min-width: 0; }
+#spaces .space-card .cell-output-display { height: 470px; margin: 0; }
+#spaces .space-card .plot-svg { width: 100%; height: 100%; }
+#spaces .space-card .plot-svg svg, #spaces .space-card .plot-svg img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#spaces .space-caption { display: block; margin-top: 4px; font-size: 23px; line-height: 1.35; color: var(--ink-soft); }
+#spaces .space-caption strong { color: var(--ink); }
+#spaces .file-source { margin-top: 18px; }
+/* The 3D earthquakes and brain turn in canvases, drawn by js/spin-3d.js. */
+#spaces .spin-3d { height: 470px; }
+#spaces .spin-3d.overhang { margin-right: -60px; }   /* into the empty right margin, for room to turn */
+#spaces .spin-3d canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#spaces .spin-3d canvas:active { cursor: grabbing; }
+/* Each card says whether its coordinates are 2D or 3D, in a strip across the top of its plot. */
+#spaces .space-card > p:has(.space-dim) { margin: 0 0 6px; }
+#spaces .space-dim {
+  display: block; padding: 5px 0; background: #e9e4d6; border-radius: 4px; color: var(--ink);
+  text-align: center; font-size: 20px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.4;
+}
+/* One click: a panel and a tag pick out longitude and latitude, the focus of the talk,
+   and the other kinds fade. */
+#spaces .space-card, #spaces .space-group .eyebrow { transition: opacity 0.45s ease; }
+#spaces .space-focus { position: relative; }
+#spaces .space-focus::before {
+  content: ""; position: absolute; inset: -8px -16px -12px -16px; z-index: -1;
+  border: 3px solid var(--gold); border-radius: 16px; background: #fcf6e9;
+  opacity: 0; transition: opacity 0.45s ease;
+}
+#spaces .space-focus > p:has(.space-focus-tag) {   /* at the right end of the 2D strip */
+  position: absolute; top: 0; right: 5px; height: 38px; margin: 0; z-index: 2; display: flex; align-items: center;
+}
+#spaces .space-focus-tag {
+  display: inline-block; padding: 3px 14px; border-radius: 999px;
+  background: var(--gold); color: #fff; font-size: 18px; font-weight: 700; letter-spacing: 0.01em; line-height: 1.4;
+}
+#spaces:has(.space-focus-tag.visible) .space-focus::before { opacity: 1; }
+#spaces:has(.space-focus-tag.visible) .space-card:not(.space-focus),
+#spaces:has(.space-focus-tag.visible) .space-group:last-child .eyebrow { opacity: 0.22; }
+
+/* ---------- sf functions by task (#sf-functions) ----------------------------------------
+   Made by sf_functions_html() in code/sf-functions.R. */
+#sf-functions .sf-fns { display: grid; grid-template-columns: 1.2fr 1.38fr 1fr; column-gap: 26px; margin-top: 2px; }
+#sf-functions .sf-fn-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+#sf-functions .sf-fn-part { flex: 1 1 auto; padding: 14px 20px 12px; border-top: 5px solid var(--gold); border-radius: 12px; background: var(--paper); box-shadow: var(--shadow); }
+#sf-functions .sf-fn-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--ink); }
+#sf-functions .sf-fn-head em { font-size: 18px; font-style: normal; font-weight: 600; color: var(--gold-ink); text-align: right; }
+#sf-functions .sf-fn-part p { margin: 0 0 8px; font-size: 20px; line-height: 1.42; }
+#sf-functions .sf-fn-part strong { margin-right: 6px; font-weight: 650; color: var(--ink); }
+#sf-functions .sf-fn-part code { padding: 0; margin-right: 5px; background: none; font-family: var(--mono); font-size: 18.5px; color: var(--ink-soft); white-space: nowrap; font-variant-ligatures: none; }
+#sf-functions .sf-fn-part code.used, #sf-functions .sf-fn-key .used { padding: 1px 6px; border-radius: 6px; background: var(--gold-light); color: var(--ink); font-weight: 600; }
+#sf-functions .sf-fn-key p { margin: 14px 0 0; font-size: 21px; color: var(--muted); }
+
+/* ---------- How hexmap works (#hexmap-how) ---------------------------------------------- */
+/* Four pictures in a row, drawn by code/08-hexmap-steps.R, with arrows between. The row is
+   wider than the text, for bigger maps, and sits in the middle of the slide. */
+#hexmap-how .hexmap-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 32px; margin: 110px -56px 0; }
+#hexmap-how .hexmap-step { position: relative; padding: 26px 12px 26px; border-radius: var(--radius); background: var(--paper); box-shadow: var(--shadow); }
+#hexmap-how .hexmap-step p { margin: 0; }
+#hexmap-how .hexmap-step .plot-svg { margin: 26px 0 0; }
+#hexmap-how .hexmap-step .plot-svg svg { display: block; width: 100%; height: auto; }
+#hexmap-how .hexmap-step:not(:last-child)::after {
+  content: ""; position: absolute; top: 50%; right: -24px; width: 16px; height: 28px; margin-top: -14px;
+  background: var(--gold); clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+#hexmap-how .step-title { display: flex; align-items: center; gap: 12px; padding: 0 8px; font-size: 26px; font-weight: 700; line-height: 1.25; color: var(--ink); white-space: nowrap; }
+#hexmap-how .step-num { flex: none; width: 38px; height: 38px; border-radius: 50%; background: var(--ink); color: var(--gold-light); font-size: 21px; line-height: 38px; text-align: center; }
+
+/* ---------- ggincerta: uncertainty layers for ggplot2 (#ggincerta) ----------------------- */
+/* A narrow column of code, and the three maps as tall as the slide allows. */
+#ggincerta .gg-intro { display: grid; grid-template-columns: 580px minmax(0, 1fr); column-gap: 24px; align-items: start; }
+#ggincerta .gg-intro-maps .plot-svg svg { display: block; width: 100%; height: auto; }
+
+/* The first hexmap slide has a citation at the bottom, so its plot is shorter. */
+#hexmap .build .plot-svg svg { max-height: 730px; }
+
+/* ---------- English / Hindi button and the Hindi text (js/language-toggle.js) ---------------- */
+.reveal .language-toggle {
+  position: absolute; left: 62px; bottom: 9px; z-index: 31;
+  display: flex; padding: 3px; margin: 0;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--paper);
+  font-family: var(--font); font-size: 17px; font-weight: 600; line-height: 26px; color: var(--muted);
+  cursor: pointer;
+}
+.reveal .language-toggle span { padding: 0 13px; border-radius: 999px; }
+.reveal .language-toggle:hover { border-color: var(--gold); }
+.reveal .language-toggle:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.reveal:not(.in-hindi) .language-toggle .en, .reveal.in-hindi .language-toggle .hi { background: var(--gold-ink); color: #fff; }
+@media (max-width: 900px) { .reveal .language-toggle { bottom: 42px; left: 10px; } }
+@media print { .reveal .language-toggle { display: none; } }
+.print-pdf .language-toggle { display: none; }
+
+/* Devanagari joins its letters along the top line, so no letter spacing; and it is taller. */
+.reveal [lang="hi"], .reveal [lang="hi"] * { letter-spacing: normal !important; text-transform: none !important; }
+#summary .pkg-links [lang="hi"] { font-family: var(--font); }
+.reveal .slides > section.slide > h2[lang="hi"] { font-size: 52px; line-height: 63px; }
+.reveal.in-hindi #title-slide::before { content: "नक्शे · हेक्स नक्शे · अनिश्चितता"; letter-spacing: 0.02em; font-size: 24px; }
+
+/* ---------- Crisper secondary text ------------------------------------------ */
+/* Darker than the live deck's colours, so captions and notes read as clearly as the code. */
+:root {
+  --ink-soft: #2f443b;   /* about 9.5:1 on cream */
+  --muted: #3f5249;      /* about 7.8:1 on cream */
+}
+.reveal .slides > section.slide:not(#title-slide) { -webkit-font-smoothing: antialiased; }

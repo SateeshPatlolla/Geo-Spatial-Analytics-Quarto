@@ -1,0 +1,53 @@
+/*-- scss:defaults --*/
+$ink: #203c34;
+$cream: #f8f6ef;
+$gold: #be830e;
+$sage: #8fb3a0;
+
+$body-bg: $cream;
+$body-color: $ink;
+$link-color: $gold;
+$font-family-sans-serif: "Inter", "Helvetica Neue", Arial, sans-serif;
+$presentation-heading-color: $ink;
+$presentation-heading-font-weight: 700;
+$presentation-font-size-root: 34px;
+$code-block-bg: #efece2;
+$code-block-border-color: #ddd6c4;
+
+/*-- scss:rules --*/
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap");
+
+.reveal h2 {
+  font-size: 1.6em;
+  margin-bottom: 0.6em;
+}
+
+.reveal section h1 {
+  font-size: 2.6em;
+  line-height: 1.1;
+}
+
+.reveal .slide-number,
+.reveal .footer {
+  color: #5b6b63;
+}
+
+.reveal table {
+  font-size: 0.8em;
+}
+
+.reveal .btn {
+  display: inline-block;
+  margin-top: 1em;
+  padding: 0.3em 0.9em;
+  border-radius: 0.4em;
+  background: $ink;
+  color: $cream;
+  font-weight: 600;
+}
+
+.reveal .figure-caption,
+.reveal .panel-caption {
+  font-size: 0.6em;
+  color: #5b6b63;
+}

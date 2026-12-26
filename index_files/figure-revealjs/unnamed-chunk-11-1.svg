@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='259.20pt' height='302.40pt' viewBox='0 0 259.20 302.40'>
+<g class='svglite'>
+<defs>
+  <style type='text/css'><![CDATA[
+    .svglite line, .svglite polyline, .svglite polygon, .svglite path, .svglite rect, .svglite circle {
+      fill: none;
+      stroke: #000000;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-miterlimit: 10.00;
+    }
+    .svglite text {
+      white-space: pre;
+    }
+    .svglite g.glyphgroup path {
+      fill: inherit;
+      stroke: none;
+    }
+  ]]></style>
+</defs>
+<rect width='100%' height='100%' style='stroke: none; fill: none;'/>
+<defs>
+  <clipPath id='cpMC4wMHwyNTkuMjB8MC4wMHwzMDIuNDA='>
+    <rect x='0.00' y='0.00' width='259.20' height='302.40' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMC4wMHwyNTkuMjB8MC4wMHwzMDIuNDA=)'>
+</g>
+<defs>
+  <clipPath id='cpMTAuNDB8MjQ4LjgwfDAuMDB8MzAyLjQw'>
+    <rect x='10.40' y='0.00' width='238.40' height='302.40' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMTAuNDB8MjQ4LjgwfDAuMDB8MzAyLjQw)'>
+<rect x='10.40' y='0.00' width='238.40' height='302.40' style='stroke-width: 0.00; stroke: none;' />
+</g>
+<g clip-path='url(#cpMC4wMHwyNTkuMjB8MC4wMHwzMDIuNDA=)'>
+</g>
+<defs>
+  <clipPath id='cpMTQuMzl8MjQ0LjgxfDMuOTl8Mjk4LjQx'>
+    <rect x='14.39' y='3.99' width='230.43' height='294.43' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMTQuMzl8MjQ0LjgxfDMuOTl8Mjk4LjQx)'>
+<path d='M 214.00 198.58 L 190.59 199.10 L 184.80 204.64 L 164.87 208.71 L 141.22 207.22 L 132.03 213.06 L 121.02 209.27 L 114.58 202.42 L 110.23 186.30 L 96.93 173.92 L 87.59 172.72 L 78.24 177.24 L 67.75 171.47 L 59.04 158.60 L 34.41 149.27 L 36.14 140.92 L 42.29 134.36 L 43.75 115.17 L 48.73 110.98 L 52.75 99.70 L 46.86 90.72 L 52.79 81.92 L 36.26 73.83 L 31.73 65.40 L 37.41 50.47 L 46.41 55.39 L 53.66 48.78 L 64.12 53.43 L 87.32 41.00 L 100.37 43.25 L 109.49 34.14 L 118.19 30.36 L 122.96 22.92 L 136.09 24.65 L 145.89 10.15 L 161.50 3.99 L 169.28 12.24 L 187.84 10.73 L 211.13 26.89 L 214.47 33.62 L 214.15 50.50 L 219.99 52.11 L 226.14 61.15 L 226.82 76.43 L 220.65 82.78 L 220.45 94.10 L 223.57 105.18 L 219.86 116.44 L 220.60 125.39 L 211.69 133.57 L 211.13 144.66 L 201.95 156.09 L 207.79 166.05 L 207.66 187.09 L 214.00 198.58 Z' style='fill-rule: evenodd; fill: #FEA144; stroke-width: 1.28; stroke: #FFFFFF; stroke-linecap: butt;' />
+<path d='M 78.24 177.24 L 75.07 181.62 L 77.91 206.15 L 96.47 204.58 L 99.59 214.69 L 92.71 217.77 L 85.50 228.02 L 87.54 237.83 L 80.65 243.31 L 87.45 248.88 L 88.87 258.78 L 96.11 267.46 L 87.86 273.84 L 83.71 286.21 L 72.47 290.04 L 58.66 286.44 L 52.18 293.34 L 35.63 286.40 L 26.89 265.32 L 14.39 265.06 L 17.66 249.95 L 24.42 232.35 L 20.14 222.63 L 19.96 210.28 L 25.25 204.67 L 18.38 185.65 L 26.63 165.71 L 26.88 157.61 L 34.41 149.27 L 59.04 158.60 L 67.75 171.47 L 78.24 177.24 Z' style='fill-rule: evenodd; fill: #FFBE59; stroke-width: 1.28; stroke: #FFFFFF; stroke-linecap: butt;' />
+<path d='M 132.03 213.06 L 131.91 227.26 L 124.93 231.45 L 123.79 246.99 L 136.33 255.15 L 135.84 263.25 L 144.93 269.70 L 148.14 276.36 L 132.10 288.74 L 123.70 298.41 L 106.17 294.48 L 90.65 286.61 L 83.71 286.21 L 87.86 273.84 L 96.11 267.46 L 88.87 258.78 L 87.45 248.88 L 80.65 243.31 L 87.54 237.83 L 85.50 228.02 L 92.71 217.77 L 99.59 214.69 L 96.47 204.58 L 77.91 206.15 L 75.07 181.62 L 78.24 177.24 L 87.59 172.72 L 96.93 173.92 L 110.23 186.30 L 114.58 202.42 L 121.02 209.27 L 132.03 213.06 Z' style='fill-rule: evenodd; fill: #FEB54F; stroke-width: 1.28; stroke: #FFFFFF; stroke-linecap: butt;' />
+<path d='M 214.00 198.58 L 223.75 208.46 L 233.29 211.82 L 236.42 219.67 L 244.81 222.12 L 239.69 237.09 L 233.12 242.04 L 223.61 241.34 L 215.17 246.21 L 211.95 265.16 L 204.06 275.24 L 195.50 276.90 L 186.49 266.98 L 180.45 272.45 L 162.68 264.13 L 144.93 269.70 L 135.84 263.25 L 136.33 255.15 L 123.79 246.99 L 124.93 231.45 L 131.91 227.26 L 132.03 213.06 L 141.22 207.22 L 164.87 208.71 L 184.80 204.64 L 190.59 199.10 L 214.00 198.58 Z' style='fill-rule: evenodd; fill: #FEBB55; stroke-width: 1.28; stroke: #FFFFFF; stroke-linecap: butt;' />
+<text x='136.19' y='112.76' text-anchor='middle' style='font-size: 13.00px; font-weight: bold;fill: #203C34; font-family: "Helvetica";'>929</text>
+<text x='55.55' y='224.88' text-anchor='middle' style='font-size: 13.00px; font-weight: bold;fill: #203C34; font-family: "Helvetica";'>964</text>
+<text x='105.78' y='239.32' text-anchor='middle' style='font-size: 13.00px; font-weight: bold;fill: #203C34; font-family: "Helvetica";'>953</text>
+<text x='180.61' y='243.89' text-anchor='middle' style='font-size: 13.00px; font-weight: bold;fill: #203C34; font-family: "Helvetica";'>960</text>
+</g>
+<g clip-path='url(#cpMC4wMHwyNTkuMjB8MC4wMHwzMDIuNDA=)'>
+</g>
+</g>
+</svg>
